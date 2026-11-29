@@ -1,0 +1,42 @@
+@font-face { font-family: "Lexend"; src: url("/monitor/fonts/Lexend.ttf") format("truetype"); font-style: normal; font-weight: 100 900; font-display: swap; }
+:root { color-scheme: dark; font-family: "Lexend", "Segoe UI", sans-serif; font-size: clamp(22px, 3.8vw, 34px); font-weight: 600; color: #f5f5f5; background: transparent; }
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; user-select: none; }
+.panel { height: 100dvh; display: flex; flex-direction: column; padding: 10px clamp(16px, 3.8vw, 28px); border: 1px solid #ffffff2e; border-radius: 10px; background: linear-gradient(135deg, #18202ca3, #111820b3); box-shadow: inset 0 1px 0 #ffffff14; text-shadow: 0 1px 3px #0009; touch-action: none; }
+header, footer { display: none; }
+#rows { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; min-height: 0; }
+.usage-row { display: grid; grid-template-columns: 1.05fr 2fr 2fr; align-items: center; gap: clamp(14px, 3vw, 26px); padding: 0.08rem 0; }
+/* One reported period (a plan without a 5-hour limit): the bar takes both columns. */
+.single .usage-row { grid-template-columns: 1.05fr 4fr; }
+.brand { display: flex; flex-direction: column; gap: 0.2rem; }
+.name { color: #f5f5f5; font-size: 0.94rem; font-weight: 750; letter-spacing: 0; white-space: nowrap; }
+.freshness { display: none; }
+.stale .freshness { display: block; color: #f5bd65; font-size: 0.6rem; font-weight: 650; } .stale .bar { opacity: 0.5; }
+.metric { display: flex; flex-direction: column; gap: 0.04rem; min-width: 0; }
+.metric-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.period { font-size: 0.75rem; font-weight: 650; color: #b8b8b8; }
+.percent { font-size: 1.35rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.bar { display: flex; align-items: center; width: 100%; font-family: Consolas, "Courier New", monospace; font-size: 1rem; font-weight: 700; line-height: 1.05; white-space: nowrap; }
+.battery-cap { color: #d8e0eb; }
+.battery-cells { position: relative; flex: 1; display: grid; grid-template-columns: repeat(10, 1fr); text-align: center; }
+.battery-cells.wide { grid-template-columns: repeat(20, 1fr); }
+.battery-cell { color: #ffffff59; }
+.battery-cell.filled { color: #36a7ff; text-shadow: 0 0 6px #36a7ff33; }
+/* Cells past the pace tick: usage the window has not earned yet at an even rate. */
+.battery-cell.ahead { color: #f5bd65; text-shadow: 0 0 6px #f5bd6533; }
+.battery-cells.paced::after { content: ""; position: absolute; left: var(--pace); top: 6%; bottom: 6%; width: 2px; margin-left: -1px; border-radius: 1px; background: #f5f5f5d0; box-shadow: 0 0 3px #000c; }
+/* At 90% the number and its cells turn red, as the taskbar icon and usage panel do. */
+.tone-critical .percent, .tone-critical .battery-cell.filled, .tone-critical .battery-cell.ahead { color: #ff6b5e; }
+.tone-critical .battery-cell.filled, .tone-critical .battery-cell.ahead { text-shadow: 0 0 6px #ff6b5e33; }
+.caption { display: flex; justify-content: space-between; gap: 0.6rem; font-size: 0.73rem; font-weight: 600; line-height: 1.12; color: #b8b8b8; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.forecast.warn { color: #f5bd65; }
+.forecast.critical { color: #ff6b5e; }
+/* A period this provider has no reading for recedes behind the live bars. */
+.metric.tone-none { opacity: 0.6; }
+/* A limit that just raised an alert glows on the card for a few seconds. */
+.usage-row.attention { border-radius: 8px; animation: attention 1.6s ease-in-out 6; }
+@keyframes attention { 50% { background: #ffffff1f; box-shadow: 0 0 0 6px #ffffff1f; } }
+@media (prefers-reduced-motion: reduce) { .usage-row.attention { animation: none; background: #ffffff14; box-shadow: 0 0 0 6px #ffffff14; } }
+/* On a narrow card the forecast gives way before the reset countdown does. */
+.caption .reset { flex: none; }
+.forecast { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

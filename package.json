@@ -1,0 +1,20 @@
+{
+  "name": "model-monitor",
+  "version": "0.1.0",
+  "description": "A Windows desktop card, live tray number, and usage panel for Claude Code, Codex, Kimi, and Google Antigravity limits, built for the HYTE Y70 touch display.",
+  "private": true,
+  "license": "MIT",
+  "author": "ludengz",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "monitor:build": "pwsh -NoProfile -File scripts/build-monitor.ps1 -BootstrapSdk",
+    "monitor:install": "pwsh -NoProfile -File install-monitor.ps1",
+    "monitor:preview": "node scripts/preview-monitor.js",
+    "check": "node --check codex-usage-bridge.js && node --check monitor/model.js && node --check monitor/monitor.js && node --check monitor/tray.js && node --check scripts/preview-monitor.js && node --check scripts/check-public-safety.js",
+    "scan": "node scripts/check-public-safety.js",
+    "test": "node --test",
+    "verify": "npm run check && pwsh -NoProfile -File scripts/check-powershell-syntax.ps1 && node --test && node scripts/check-public-safety.js"
+  }
+}

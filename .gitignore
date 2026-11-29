@@ -1,0 +1,13 @@
+node_modules/
+.npm-cache/
+coverage/
+.tools/
+.artifacts/
+.playwright-mcp/
+**/bin/
+**/obj/
+*.log
+usage.json
+.env
+.env.*
+!.env.example

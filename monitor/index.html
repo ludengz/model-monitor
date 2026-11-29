@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Model Monitor</title>
+  <link rel="stylesheet" href="/monitor/monitor.css">
+  <script defer src="/monitor/model.js"></script>
+  <script defer src="/monitor/monitor.js"></script>
+</head>
+<body>
+  <main class="panel">
+    <header>
+      <button id="move" title="Drag to move (unlock from the tray menu)" aria-label="Move monitor">⠿</button>
+      <h1>MODEL <span>MONITOR</span></h1>
+      <span id="connection" role="status">Connecting</span>
+      <button id="refresh" title="Refresh usage" aria-label="Refresh usage">↻</button>
+      <button id="menu" title="Window menu" aria-label="Window menu">•••</button>
+    </header>
+    <section id="rows" aria-label="Model usage limits"></section>
+    <footer>5-hour and weekly usage <span id="updated">Waiting for bridge</span></footer>
+  </main>
+</body>
+</html>
