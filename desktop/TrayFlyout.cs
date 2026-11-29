@@ -34,12 +34,14 @@ internal static class WebViewPolicy
 
 // The usage panel that opens from a left click on the tray icon: a Windows 11 style
 // flyout anchored to the taskbar, hosting /monitor/tray. It is created hidden at
-// startup so it opens instantly, and hides as soon as it loses focus.
+// startup so it opens instantly, and hides as soon as it loses focus. Its page keeps
+// running while hidden: it sends the tray state and the alerts, passed to onState.
 internal sealed class TrayFlyout : Form
 {
     private const int CssWidth = 360;
     private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Transparent };
     private readonly Action showMenu;
+    private readonly Action<JsonElement> onState;
     private bool ready;
     private int cssHeight = 520;
     private Point anchor;
@@ -56,9 +58,10 @@ internal sealed class TrayFlyout : Form
         get { var cp = base.CreateParams; cp.ExStyle |= 0x00000080; return cp; }
     }
 
-    internal TrayFlyout(Action showMenu)
+    internal TrayFlyout(Action showMenu, Action<JsonElement> onState)
     {
         this.showMenu = showMenu;
+        this.onState = onState;
         Text = "Model Monitor usage";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -142,6 +145,13 @@ internal sealed class TrayFlyout : Form
         base.Dispose(disposing);
     }
 
+    // For diagnostics: whether the page sees itself as hidden, and the tray state it posted last.
+    internal async Task<string?> PageState()
+    {
+        if (!ready) return null;
+        return JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync("JSON.stringify({hidden:document.hidden,tray:typeof postedTray==='string'?postedTray:null})"));
+    }
+
     internal async Task<bool> CaptureTo(string file)
     {
         if (!ready) return false;
@@ -162,8 +172,10 @@ internal sealed class TrayFlyout : Form
         {
             using var document = JsonDocument.Parse(e.WebMessageAsJson);
             var root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "size"
-                && root.TryGetProperty("height", out var height) && height.TryGetInt32(out var css))
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) return;
+            var kind = type.GetString();
+            if (kind is "tray" or "alert") { onState(root); return; }
+            if (kind == "size" && root.TryGetProperty("height", out var height) && height.TryGetInt32(out var css))
             {
                 cssHeight = Math.Clamp(css, 120, 1200);
                 if (Visible) PlaceNear(anchor);

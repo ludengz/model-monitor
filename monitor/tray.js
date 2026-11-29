@@ -1,9 +1,11 @@
 "use strict";
 
-// The usage panel that opens from the tray icon. Picking a limit here pins it to
-// the taskbar: preferences go to localStorage, and the monitor page (same origin
-// and WebView2 profile) picks them up through the storage event and redraws the
-// tray icon.
+// The usage panel that opens from the tray icon. The host loads it hidden at
+// startup and keeps it loaded, so this page, not the optional card, tells the host
+// what the tray icon shows and which alerts to raise. It refreshes while hidden and
+// draws only while shown. Preferences and the alert record live in localStorage,
+// shared with the card (same origin and WebView2 profile), which redraws on the
+// storage event.
 let snapshot = null;
 let connected = false;
 let inFlight = false;
@@ -14,12 +16,12 @@ const PERIOD_NAME = { "5H": "5-hour", "7D": "Weekly" };
 const PIN_ICON = "M9.6 1.8l4.6 4.6-1.4.5-2.3 2.3-.3 2.9-1.1 1.1-2.4-2.4-3.3 3.3H3v-.7l3.3-3.3-2.4-2.4 1.1-1.1 2.9-.3 2.3-2.3.4-1.3Z";
 const AUTO_ICON = "M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3L8 1.5Z";
 const SVG = "http://www.w3.org/2000/svg";
-// The bell cycles through the alert modes. Quiet keeps the highlight on the Y70
-// card and drops the notification.
+// The bell cycles through the alert modes. Quiet keeps the highlight on the card
+// and drops the notification.
 const ALERT_MODES = [true, "quiet", false];
 const ALERT_TITLE = {
   true: "Alerts on: a notification for an early pace warning, 90%, the limit, and a reset. Click for quiet alerts.",
-  quiet: "Quiet alerts: the limit glows on the Y70 card, with no notification. Click to turn alerts off.",
+  quiet: "Quiet alerts: no notification. The limit glows on the card when the card is shown. Click to turn alerts off.",
   false: "Alerts off. Click to turn them on.",
 };
 
@@ -43,7 +45,29 @@ function host(message) { window.chrome?.webview?.postMessage(message); }
 function prefs() { return MonitorModel.readPrefs(storage); }
 function updatePrefs(change) {
   MonitorModel.writePrefs(storage, { ...prefs(), ...change });
-  render();
+  update();
+}
+
+// Tells the host what the tray icon shows, and raises the alerts that are due.
+// Repeated tray states are not posted again.
+let postedTray = "";
+function publish(rows, p) {
+  const state = MonitorModel.trayState(rows, p);
+  const tray = { type: "tray", text: state.text, fraction: state.fraction, tone: state.tone, tooltip: state.tooltip };
+  const serialized = JSON.stringify(tray);
+  if (serialized !== postedTray) {
+    postedTray = serialized;
+    host(tray);
+  }
+  if (!p.alerts || !connected) return;
+  const due = MonitorModel.takeAlerts(rows, storage);
+  // In quiet mode the glow on the card, which follows the alert record, is all.
+  if (due.length && p.alerts !== "quiet") host({ type: "alert", ...MonitorModel.mergeAlerts(due) });
+}
+
+function update() {
+  publish(MonitorModel.rows(snapshot, Date.now(), connected), prefs());
+  if (!document.hidden) render();
 }
 
 function cells(m) {
@@ -164,7 +188,7 @@ async function refresh() {
     connected = false;
   } finally {
     inFlight = false;
-    render();
+    update();
   }
 }
 
@@ -188,7 +212,9 @@ $("alerts").addEventListener("click", () => updatePrefs({ alerts: ALERT_MODES[(A
 $("menu").addEventListener("click", () => host("menu"));
 document.addEventListener("keydown", event => { if (event.key === "Escape") host("close"); });
 document.addEventListener("contextmenu", event => event.preventDefault());
-window.addEventListener("storage", event => { if (event.key === MonitorModel.PREFS_KEY) render(); });
+window.addEventListener("storage", event => { if (event.key === MonitorModel.PREFS_KEY) update(); });
+// Readings taken while hidden were not drawn; draw them as the panel appears.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
 // Focus the panel itself on open: Escape works at once, and no button shows a focus ring.
 window.chrome?.webview?.addEventListener("message", event => {
   if (event.data !== "shown") return;
@@ -197,5 +223,6 @@ window.chrome?.webview?.addEventListener("message", event => {
 });
 render();
 refresh();
-setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+// Hidden or not, the tray icon and the alerts need fresh readings.
+setInterval(refresh, 10000);
 setInterval(() => { if (!document.hidden) render(); }, 1000);

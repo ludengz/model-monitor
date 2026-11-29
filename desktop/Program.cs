@@ -194,6 +194,8 @@ internal sealed class WindowSettings
     public int Width { get; set; }
     public int Height { get; set; }
     public bool Locked { get; set; } = true;
+    // The card is optional: off, the tray icon and the usage panel work on their own.
+    public bool ShowCard { get; set; } = true;
     // The release whose tray-icon visibility choice the next release inherits.
     public string? TrayExecutable { get; set; }
 }
@@ -213,6 +215,7 @@ internal sealed class MonitorWindow : Form
     private bool diagnosticWritten;
     private int glassResult;
     private TopmostGuard? topmostGuard;
+    private bool started;
     private readonly TrayFlyout flyout;
     private string trayKey = "";
     private string trayText = "Model Monitor";
@@ -239,8 +242,10 @@ internal sealed class MonitorWindow : Form
         Controls.Add(web);
         try { if (File.Exists(settingsFile)) settings = JsonSerializer.Deserialize<WindowSettings>(File.ReadAllText(settingsFile)) ?? new(); }
         catch (Exception e) { Program.Log("Settings unreadable: " + e.GetType().Name); }
-        if (Program.RequestedMonitor is not null) settings.MonitorId = Program.RequestedMonitor;
-        flyout = new TrayFlyout(() => menu.Show(Cursor.Position));
+        // --monitor off starts without the card; any other value picks its display.
+        if (Program.RequestedMonitor == "off") settings.ShowCard = false;
+        else if (Program.RequestedMonitor is not null) { settings.MonitorId = Program.RequestedMonitor; settings.ShowCard = true; }
+        flyout = new TrayFlyout(() => menu.Show(Cursor.Position), OnPanelState);
         using (var brand = IconArt.Brand(SystemInformation.SmallIconSize.Width))
             tray = new NotifyIcon { Icon = IconArt.ToIcon(brand), Text = trayText, Visible = true, ContextMenuStrip = menu };
         // Left click opens the usage panel; right click keeps the settings menu.
@@ -249,12 +254,6 @@ internal sealed class MonitorWindow : Form
         tray.BalloonTipClicked += (_, _) => ShowUsagePanel(null);
         alertTimer.Tick += (_, _) => FlushAlerts();
         menu.Opening += (_, _) => BuildMenu();
-        Shown += async (_, _) =>
-        {
-            topmostGuard ??= new TopmostGuard(this, () => menu.Visible);
-            topmostGuard.EnsureVisible();
-            await InitializeWeb();
-        };
         SystemEvents.DisplaySettingsChanged += DisplayChanged;
         SystemEvents.PowerModeChanged += PowerChanged;
         timer.Tick += async (_, _) =>
@@ -281,11 +280,39 @@ internal sealed class MonitorWindow : Form
         }
     }
 
+    // Application.Run shows the main window. Without a target display (no Y70, or the
+    // card turned off) it stays hidden instead of flashing up until the page loads:
+    // only its handle is created, which is all WebView2 needs.
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && target is null)
+        {
+            if (!IsHandleCreated) CreateHandle();
+            value = false;
+        }
+        base.SetVisibleCore(value);
+        if (started || !IsHandleCreated) return;
+        started = true;
+        topmostGuard = new TopmostGuard(this, () => menu.Visible);
+        BeginInvoke(async () =>
+        {
+            topmostGuard.EnsureVisible();
+            await InitializeWeb();
+        });
+    }
+
     private async Task InitializeWeb()
     {
         try
         {
+            // The usage panel is hidden most of the time, yet its page feeds the tray icon
+            // and raises the alerts. WebView2 keeps a hidden page's timers running: with
+            // Runtime 158 it refreshed every 10 s throughout ten minutes hidden, with or
+            // without --disable-background-timer-throttling, so no switch is passed (one
+            // would also have to match any browser process still running on this folder).
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.DataDir, "WebView2"));
+            // A hidden form does not create its controls' windows; WebView2 needs one.
+            _ = web.Handle;
             await web.EnsureCoreWebView2Async(environment);
             var core = web.CoreWebView2;
             WebViewPolicy.Apply(core, environment, Program.Url);
@@ -314,17 +341,16 @@ internal sealed class MonitorWindow : Form
         try { command = e.TryGetWebMessageAsString(); } catch { }
         if (command == "menu") menu.Show(Cursor.Position);
         if (command == "drag" && !settings.Locked) { ReleaseCapture(); SendMessage(Handle, 0x00A1, 2, 0); }
-        if (command is not null) return;
-        try
-        {
-            using var document = JsonDocument.Parse(e.WebMessageAsJson);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return;
-            var type = ReadString(root, "type", 16);
-            if (type == "tray") UpdateTray(root);
-            else if (type == "alert") ShowAlert(ReadString(root, "title", 63), ReadString(root, "text", 255), ReadString(root, "level", 8) == "info");
-        }
-        catch (JsonException) { }
+    }
+
+    // The tray state and alerts come from the usage panel page, which always runs;
+    // the card only draws.
+    private void OnPanelState(JsonElement root)
+    {
+        if (closing) return;
+        var type = ReadString(root, "type", 16);
+        if (type == "tray") UpdateTray(root);
+        else if (type == "alert") ShowAlert(ReadString(root, "title", 63), ReadString(root, "text", 255), ReadString(root, "level", 8) == "info");
     }
 
     private static string ReadString(JsonElement root, string name, int limit)
@@ -334,7 +360,7 @@ internal sealed class MonitorWindow : Form
         return text.Length <= limit ? text : text[..limit];
     }
 
-    // Draws the number the monitor page chose (monitor/model.js trayState).
+    // Draws the number the usage panel page chose (monitor/model.js trayState).
     private void UpdateTray(JsonElement root)
     {
         var text = ReadString(root, "text", 3);
@@ -398,18 +424,23 @@ internal sealed class MonitorWindow : Form
         menu.Items.Add("Test notification", null, (_, _) => tray.ShowBalloonTip(10_000, "Model Monitor test notification",
             "Usage alerts look like this. Each limit notifies once: on pace to run out early, at 90%, at the limit, and when it resets.", ToolTipIcon.Info));
         menu.Items.Add(new ToolStripSeparator());
-        var locked = new ToolStripMenuItem("Lock position") { Checked = settings.Locked };
+        var locked = new ToolStripMenuItem("Lock position") { Checked = settings.Locked, Enabled = target is not null };
         locked.Click += (_, _) => { settings.Locked = !settings.Locked; Save(); };
         menu.Items.Add(locked);
-        var monitors = new ToolStripMenuItem("Display");
+        // Where the card goes, or Off: the tray icon and the usage panel do not need it.
+        var monitors = new ToolStripMenuItem("Card display");
+        var off = new ToolStripMenuItem("Off") { Checked = !settings.ShowCard };
+        off.Click += (_, _) => { settings.ShowCard = false; Place(); Save(); };
+        monitors.DropDownItems.Add(off);
+        monitors.DropDownItems.Add(new ToolStripSeparator());
         foreach (var display in Displays.All())
         {
-            var item = new ToolStripMenuItem($"{display.Name} ({display.Bounds.Width} × {display.Bounds.Height})") { Checked = display.Id == target?.Id };
-            item.Click += (_, _) => { settings.MonitorId = display.Id; settings.Width = 0; Place(); Save(); Show(); };
+            var item = new ToolStripMenuItem($"{display.Name} ({display.Bounds.Width} × {display.Bounds.Height})") { Checked = settings.ShowCard && display.Id == target?.Id };
+            item.Click += (_, _) => { settings.ShowCard = true; settings.MonitorId = display.Id; settings.Width = 0; Place(); Save(); Show(); };
             monitors.DropDownItems.Add(item);
         }
         menu.Items.Add(monitors);
-        menu.Items.Add("Reset position", null, (_, _) => { settings.Width = 0; Place(); Save(); });
+        menu.Items.Add("Reset position", null, (_, _) => { settings.Width = 0; Place(); Save(); }).Enabled = target is not null;
         menu.Items.Add("Reload", null, (_, _) => { if (ready) web.CoreWebView2.Navigate(Program.Url); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { ExitMarker.Set(); Close(); });
@@ -417,8 +448,7 @@ internal sealed class MonitorWindow : Form
 
     private void Place()
     {
-        var displays = Displays.All();
-        target = Displays.Select(displays, settings.MonitorId);
+        target = settings.ShowCard ? Displays.Select(Displays.All(), settings.MonitorId) : null;
         if (target is null) { if (IsHandleCreated) Hide(); return; }
         var bounds = target.Bounds;
         Bounds = settings.Width > 0
@@ -463,8 +493,13 @@ internal sealed class MonitorWindow : Form
         {
             var directory = Program.DiagnosticDir!;
             Directory.CreateDirectory(directory);
-            var page = await web.CoreWebView2.ExecuteScriptAsync("JSON.stringify({ready:document.body.dataset.ready,rows:document.querySelectorAll('.usage-row').length,providers:Array.from(document.querySelectorAll('.usage-row'),e=>e.dataset.provider),batteryCells:Array.from(document.querySelectorAll('.battery-cells'),e=>e.children.length),filledCells:Array.from(document.querySelectorAll('.battery-cells'),e=>e.querySelectorAll('.filled').length),overflow:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight||Array.from(document.querySelectorAll('.usage-row,.reset,.bar')).some(e=>{const r=e.getBoundingClientRect();return r.bottom>innerHeight||r.right>innerWidth||e.scrollWidth>e.clientWidth}),fontLoaded:document.fonts.check('700 24px Lexend'),percentageSize:getComputedStyle(document.querySelector('.percent')).fontSize,percentageWeight:getComputedStyle(document.querySelector('.percent')).fontWeight,connection:document.getElementById('connection')?.textContent,width:innerWidth,height:innerHeight})");
-            using (var image = File.Create(Path.Combine(directory, "monitor.png"))) await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+            var page = await web.CoreWebView2.ExecuteScriptAsync("JSON.stringify({ready:document.body.dataset.ready,rows:document.querySelectorAll('.usage-row').length,providers:Array.from(document.querySelectorAll('.usage-row'),e=>e.dataset.provider),batteryCells:Array.from(document.querySelectorAll('.battery-cells'),e=>e.children.length),filledCells:Array.from(document.querySelectorAll('.battery-cells'),e=>e.querySelectorAll('.filled').length),overflow:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight||Array.from(document.querySelectorAll('.usage-row,.reset,.bar')).some(e=>{const r=e.getBoundingClientRect();return r.bottom>innerHeight||r.right>innerWidth||e.scrollWidth>e.clientWidth}),fontLoaded:document.fonts.check('700 24px Lexend'),percentageSize:getComputedStyle(document.querySelector('.percent')).fontSize,percentageWeight:getComputedStyle(document.querySelector('.percent')).fontWeight,connection:document.getElementById('connection')?.textContent,hidden:document.hidden,width:innerWidth,height:innerHeight})");
+            // A hidden card (turned off, or no target display) cannot be captured.
+            if (Visible)
+            {
+                using var image = File.Create(Path.Combine(directory, "monitor.png"));
+                await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+            }
             var hit = WindowFromPoint(new Point(Left + Width / 2, Top + Height / 2));
             var receivesInput = GetAncestor(hit, 2) == Handle;
             if (Visible && receivesInput)
@@ -476,6 +511,7 @@ internal sealed class MonitorWindow : Form
             using (var trayImage = tray.Icon?.ToBitmap()) trayImage?.Save(Path.Combine(directory, "tray.png"), System.Drawing.Imaging.ImageFormat.Png);
             // Open the usage panel briefly to record it as rendered and as composed on screen.
             object? panel = null;
+            var panelPage = await flyout.PageState();
             if (flyout.Ready)
             {
                 ShowUsagePanel(null);
@@ -489,7 +525,7 @@ internal sealed class MonitorWindow : Form
                 panel = new { bounds = flyout.Bounds, visible = flyout.Visible, taskbar = Taskbar.Position().Bounds, edge = Taskbar.Position().Edge, scale = Taskbar.ScaleAt(flyout.Location) };
                 flyout.HidePanel();
             }
-            var state = new { target, bounds = Bounds, onTarget = target?.Bounds.Contains(Bounds) ?? false, visible = Visible, topmost = TopMost, receivesInput, glassResult, zOrderRestores = topmostGuard?.RestoreCount ?? 0, page = JsonSerializer.Deserialize<string>(page), tray = new { key = trayKey, text = trayText, iconSize = SystemInformation.SmallIconSize.Width }, panel, displays = Displays.All() };
+            var state = new { card = settings.ShowCard, target, bounds = Bounds, onTarget = target?.Bounds.Contains(Bounds) ?? false, visible = Visible, topmost = TopMost, receivesInput, glassResult, zOrderRestores = topmostGuard?.RestoreCount ?? 0, page = JsonSerializer.Deserialize<string>(page), panelPage, tray = new { key = trayKey, text = trayText, iconSize = SystemInformation.SmallIconSize.Width }, panel, displays = Displays.All() };
             File.WriteAllText(Path.Combine(directory, "window-state.json"), JsonSerializer.Serialize(state, Program.JsonOptions));
             diagnosticWritten = true;
         }

@@ -2,22 +2,26 @@
 
 # Model Monitor
 
-Claude Code, Codex, Kimi and Antigravity usage limits on a HYTE Y70 touch display, in the Windows taskbar, and in a small usage panel.
+Claude Code, Codex, Kimi and Antigravity usage limits in the Windows taskbar, with an optional card for the HYTE Y70 touch display.
 
-<img src="docs/images/card.png" width="634" alt="The Y70 card: weekly usage for Claude 66%, Fable 65% and Codex 30%, each with a reset countdown and a forecast">
+<img src="docs/images/panel.png" width="300" alt="The usage panel: Claude weekly at 66% with a forecast, and a list of every limit">
 
 It answers one question at a glance: will I run out before the limit resets?
 
 ## What it shows
 
-- **Y70 card.** Each limit as a battery with its reset countdown. The white tick marks how much of the window has passed. Spending evenly reaches 100% exactly at the reset, so amber cells past the tick are usage the window has not earned yet. From 90% the reading turns red.
-- **Taskbar number.** The limit most at risk, as a live percentage. Hover for a summary per provider.
+- **Taskbar number.** The limit most at risk, as a live percentage. Amber when it is ahead of pace, red from 90%. Hover for a summary per provider.
 - **Usage panel.** Click the tray icon. A forecast for every limit ("runs out in 1d 23h"), the reset on your local clock, Used / Left, and a click to pin a limit to the taskbar.
-- **Alerts.** Only for a change you can act on, once per window: on pace to run out early, 90%, the limit, and the reset after a limit. The bell switches between on, quiet (the card row glows, no notification) and off.
+- **Pace.** The white tick on each bar marks how much of the window has passed. Spending evenly reaches 100% exactly at the reset, so amber cells past the tick are usage the window has not earned yet.
+- **Alerts.** Only for a change you can act on, once per window: on pace to run out early, 90%, the limit, and the reset after a limit. The bell switches between on, quiet and off.
 
-<img src="docs/images/panel.png" width="300" alt="The usage panel: Claude weekly at 66% with a forecast, and a list of every limit">
+## Y70 card (optional)
 
-The card runs as its own window beside HYTE Nexus 3 and does not modify Nexus. It finds the Y70 by display identity. To put it on another screen, right-click the tray icon and pick one under Display.
+<img src="docs/images/card.png" width="634" alt="The Y70 card: weekly usage for Claude 66%, Fable 65% and Codex 30%, each with a reset countdown and a forecast">
+
+With a HYTE Y70 touch display connected, the same limits also appear on it as a glass card above HYTE Nexus 3. Nexus itself is not modified. In quiet alert mode, the alerted row glows on the card instead of a notification.
+
+The card finds the Y70 by display identity, or else a tall secondary screen. Without either, it stays off. To move it or turn it off, right-click the tray icon and use Card display.
 
 ## Install
 
@@ -36,7 +40,7 @@ To update, pull and run `npm run monitor:install` again. To undo, run `pwsh -Fil
 
 ## How it works
 
-A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The card and the panel are WebView2 pages in a small WinForms host, and they only see percentages and reset times.
+A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages and reset times. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws.
 
 | Provider | Read from | Every |
 |---|---|---|
@@ -45,11 +49,11 @@ A background Node.js process, the bridge, reads each provider and serves a sanit
 | Kimi | `GET /coding/v1/usages` | 30 s |
 | Antigravity | the running app's local quota API | 5 min |
 
-The card shows Claude and Codex for now. Kimi and Antigravity are collected but hidden.
+The panel and the card show Claude and Codex for now. Kimi and Antigravity are collected but hidden.
 
 ## Limitations
 
-- Windows 11 x64 only. Developed and tested on one HYTE Y70 Touch with Nexus 3.
+- Windows 11 x64 only. Developed and tested on one PC, which has a HYTE Y70 Touch with Nexus 3.
 - The Claude usage endpoint and the Antigravity quota API are not documented and can change without notice.
 - When Claude reaches a limit, its probe may get a 429 and the row would go stale instead of showing 100%. Not confirmed yet.
 - The bridge and a running Kimi CLI rotate the same refresh token. If the CLI loses the race, it asks you to sign in again.

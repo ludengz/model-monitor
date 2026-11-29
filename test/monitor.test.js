@@ -433,3 +433,27 @@ test("nothing counts as stored without storage", () => {
   assert.equal(model.writeJson(null, model.ALERTS_KEY, {}), false);
   assert.equal(model.writeJson(undefined, model.ALERTS_KEY, {}), false);
 });
+
+test("the panel records alerts before raising them, and the card glows the rows that are new", () => {
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  const busy = rows({ claude: provider({ weekly: windowAt(55, 0.4) }), codex: provider({ weekly: windowAt(95, 0.5) }) }, NOW);
+  const due = model.takeAlerts(busy, storage, NOW);
+  assert.deepEqual(due.map(alert => alert.title), ["Claude 7D may run out early", "Codex 7D at 95%"]);
+  // Recorded before anything is shown, so the next pass raises nothing.
+  const recorded = store.get(model.ALERTS_KEY);
+  assert.deepEqual(model.takeAlerts(busy, storage, NOW + 10000), []);
+  assert.equal(store.get(model.ALERTS_KEY), recorded);
+  // Without storage nothing is due, so nothing could repeat on every pass.
+  assert.deepEqual(model.takeAlerts(busy, null, NOW), []);
+
+  // The card compares the record before and after the storage event.
+  assert.deepEqual(model.alertedRows(null, recorded), ["claude", "codex"]);
+  assert.deepEqual(model.alertedRows(recorded, recorded), []);
+  const more = JSON.stringify({ ...JSON.parse(recorded), "fable.weekly@1:90": NOW });
+  assert.deepEqual(model.alertedRows(recorded, more), ["fable"]);
+  // Pruning, clearing, or a damaged record makes nothing glow.
+  assert.deepEqual(model.alertedRows(recorded, "{}"), []);
+  assert.deepEqual(model.alertedRows(recorded, null), []);
+  assert.deepEqual(model.alertedRows("not json", "[1]"), []);
+});

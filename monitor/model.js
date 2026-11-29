@@ -291,6 +291,26 @@
   function readJson(storage, key) {
     try { return JSON.parse(storage?.getItem(key) || "null"); } catch { return null; }
   }
+  // The alerts due now, recorded in storage before anything is shown so none is
+  // ever repeated. Nothing is due when the record cannot be stored.
+  function takeAlerts(rowList, storage, now = Date.now()) {
+    const seen = pruneSeen(readJson(storage, ALERTS_KEY) || {}, now);
+    const due = alertsDue(rowList, seen, now);
+    if (!due.length) return [];
+    for (const alert of due) for (const key of alert.keys) seen[key] = now;
+    return writeJson(storage, ALERTS_KEY, seen) ? due : [];
+  }
+  // The usage panel raises the alerts; the card learns of them from the storage
+  // event: the rows (provider keys) with a key in the new record that the old
+  // one lacked.
+  function alertedRows(before, after) {
+    const record = text => {
+      try { const value = JSON.parse(text || "null"); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+      catch { return {}; }
+    };
+    const old = record(before);
+    return [...new Set(Object.keys(record(after)).filter(key => !Object.hasOwn(old, key)).map(key => key.split(".")[0]))];
+  }
   // False when nothing was stored, including when there is no storage at all:
   // callers that dedupe on a stored record must not act as if it were kept.
   function writeJson(storage, key, value) {
@@ -324,7 +344,7 @@
   }
   const model = {
     rows, remaining, duration, staleAge, metrics, cells, columns, caption, pickTray, trayState, forecast, shortForecast, resetClock,
-    shownValue, percentText, alertsDue, mergeAlerts, pruneSeen, readPrefs, writePrefs, readJson, writeJson, loadSnapshot, PREFS_KEY, ALERTS_KEY,
+    shownValue, percentText, alertsDue, mergeAlerts, pruneSeen, takeAlerts, alertedRows, readPrefs, writePrefs, readJson, writeJson, loadSnapshot, PREFS_KEY, ALERTS_KEY,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = model;
   else root.MonitorModel = model;

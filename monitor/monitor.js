@@ -116,43 +116,30 @@ function render() {
     if (on && !node.classList.contains("attention")) node.style.animationDelay = `${attention.since - now}ms`;
     node.classList.toggle("attention", on);
   }
-  publish(rows, prefs);
 }
 
-// The desktop host draws the tray icon from this page's rows, so the number in the
-// taskbar always agrees with the monitor. Preferences live in localStorage, shared
-// with the usage panel (same origin and WebView2 profile), which edits them.
+// The card is optional and only draws. The usage panel, which always runs, tells
+// the host what the tray icon shows and raises the alerts. Both pages read the same
+// snapshot with the same model, and share preferences and the alert record through
+// localStorage (same origin and WebView2 profile).
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const LAYOUT_KEY = "modelMonitor.columns";
 let layout = MonitorModel.readJson(storage, LAYOUT_KEY);
-let postedTray = "";
-function publish(rows, prefs) {
-  const webview = window.chrome?.webview;
-  if (webview) {
-    const state = MonitorModel.trayState(rows, prefs);
-    const tray = { type: "tray", text: state.text, fraction: state.fraction, tone: state.tone, tooltip: state.tooltip };
-    const serialized = JSON.stringify(tray);
-    if (serialized !== postedTray) {
-      postedTray = serialized;
-      webview.postMessage(tray);
-    }
+window.addEventListener("storage", event => {
+  if (event.key === MonitorModel.PREFS_KEY) render();
+  // The panel recorded new alerts (in either alert mode): their rows glow.
+  if (event.key === MonitorModel.ALERTS_KEY) {
+    const alerted = MonitorModel.alertedRows(event.oldValue, event.newValue);
+    if (!alerted.length) return;
+    const now = Date.now();
+    attention = { since: now, until: now + ATTENTION_MS, rows: new Set(alerted) };
+    render();
   }
-  if (!prefs.alerts || !connected) return;
-  const seen = MonitorModel.pruneSeen(MonitorModel.readJson(storage, MonitorModel.ALERTS_KEY) || {});
-  const due = MonitorModel.alertsDue(rows, seen);
-  if (!due.length) return;
-  const now = Date.now();
-  for (const alert of due) for (const key of alert.keys) seen[key] = now;
-  // Notify only once the dedupe record is stored, or every render would repeat it.
-  if (!MonitorModel.writeJson(storage, MonitorModel.ALERTS_KEY, seen)) return;
-  // The alerted rows glow on the card in both alert modes; quiet mode stops there.
-  attention = { since: now, until: now + ATTENTION_MS, rows: new Set(due.map(alert => alert.id.split(".")[0])) };
-  if (prefs.alerts !== "quiet") webview?.postMessage({ type: "alert", ...MonitorModel.mergeAlerts(due) });
-}
-window.addEventListener("storage", event => { if (event.key === MonitorModel.PREFS_KEY) render(); });
+});
 
+// A hidden card (no target display, or turned off) neither polls nor draws.
 async function refresh() {
-  if (inFlight) return;
+  if (inFlight || document.hidden) return;
   inFlight = true;
   try {
     snapshot = await MonitorModel.loadSnapshot();
@@ -187,4 +174,4 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 render();
 refresh();
 setInterval(refresh, 10000);
-setInterval(render, 1000);
+setInterval(() => { if (!document.hidden) render(); }, 1000);
