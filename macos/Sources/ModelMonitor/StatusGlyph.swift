@@ -30,25 +30,30 @@ enum Palette {
     }
 }
 
-/// Draws the status item. One limit is a number over a hairline level bar with its pace
-/// mark, the menu bar counterpart of the Windows tray tile (desktop/IconArt.cs), as
-/// wide as an ordinary menu bar icon. Two pinned limits are two captioned numbers side
-/// by side, in the order the menu lists them. While usage is within its pace the image
-/// is a template, tinted by the menu bar like every system item; colour appears only
-/// for a limit that is ahead of its pace (amber) or nearly used up (red).
+/// Draws the status item. The limit the menu bar chose by itself is a number over a
+/// hairline level bar with its pace mark, the menu bar counterpart of the Windows tray
+/// tile (desktop/IconArt.cs), as wide as an ordinary menu bar icon. Pinned limits, one
+/// or two, are captioned level bars without a number, side by side in the order the
+/// menu lists them. While usage is within its pace the image is a template, tinted by
+/// the menu bar like every system item; colour appears only for a limit that is ahead
+/// of its pace (amber) or nearly used up (red).
 enum StatusGlyph {
     static let height: CGFloat = 18
 
     /// One limit as it is drawn.
     struct Meter: Equatable {
-        /// Names the number when two are shown ("Claude", "7D"). Empty for one alone.
+        /// Names the bar of a pinned limit ("Claude", "7D"). Empty for the limit the
+        /// menu bar chose by itself.
         var caption: String
+        /// The number, which is drawn for a meter without a caption.
         var text: String
         var fraction: CGFloat
         var pace: CGFloat?
         var tone: MenuBarView.Tone
 
-        init(_ meter: MenuBarView.Meter) {
+        /// paceSteps is how many places the pace mark can take on the bar this meter is
+        /// drawn with.
+        init(_ meter: MenuBarView.Meter, paceSteps: CGFloat = StatusGlyph.paceSteps) {
             caption = meter.caption
             text = meter.text
             fraction = CGFloat(meter.fraction)
@@ -56,7 +61,7 @@ enum StatusGlyph {
             // sixty-thousandth of the bar) but is drawn to the nearest half point. Kept
             // as it is drawn, a reading whose mark has not moved compares as the same
             // picture, and the item is not drawn again on every poll.
-            pace = meter.pace.map { (CGFloat($0) * StatusGlyph.paceSteps).rounded() / StatusGlyph.paceSteps }
+            pace = meter.pace.map { (CGFloat($0) * paceSteps).rounded() / paceSteps }
             tone = meter.tone
         }
 
@@ -74,32 +79,36 @@ enum StatusGlyph {
         var meters: [Meter]
 
         init(_ status: MenuBarView.Status) {
-            self.init(status.meters.map(Meter.init))
+            // A captioned bar is longer than the bar under a number, so its pace mark
+            // has more places to take.
+            let captioned = Content(status.meters.map { Meter($0) }).isCaptioned
+            let steps = captioned ? StatusGlyph.columnPaceSteps : StatusGlyph.paceSteps
+            self.init(status.meters.map { Meter($0, paceSteps: steps) })
         }
 
         init(_ meters: [Meter]) {
             self.meters = meters
-            guard meters.count > 1 else { return }
-            // Side by side the meters are captioned numbers without a bar, so the level
-            // and the pace mark are no part of the picture, or of whether it changed.
-            for index in self.meters.indices {
-                self.meters[index].fraction = 0
-                self.meters[index].pace = nil
-            }
+        }
+
+        /// Whether the meters are drawn as captioned bars: two always are, and so is
+        /// one that has a caption. One without is the number over its bar.
+        var isCaptioned: Bool {
+            meters.count > 1 || meters.first?.caption.isEmpty == false
         }
     }
 
     /// The colours of one meter: neutral is the menu bar's own ink, accent the colour
     /// of its state, which is the same ink while the limit is within its pace.
     private struct Ink {
-        var digits: NSColor
+        /// The number, or the caption of a captioned bar.
+        var text: NSColor
         var track: NSColor
         var accent: NSColor
         var neutral: NSColor
     }
 
-    // One meter, from the bottom of an 18 pt image: the tick overhangs the bar by a
-    // point on each side, and the digits sit on a baseline above it.
+    // The number over its bar, from the bottom of an 18 pt image: the tick overhangs
+    // the bar by a point on each side, and the digits sit on a baseline above it.
     private static let barY: CGFloat = 2
     private static let barHeight: CGFloat = 3
     private static let baseline: CGFloat = 7.5
@@ -108,16 +117,28 @@ enum StatusGlyph {
     private static let paceSteps = minimumWidth * 2
     private static let fontSize: CGFloat = 12
 
-    // Two meters. Bare numbers side by side cannot be told apart, and with a caption
-    // above each and a bar below, the item was three rows of detail in 21 pt. So a pair
-    // is two rows only, a small caption over its number, as a widget labels a value,
-    // and its state shows in the colour of the number: no bar, no pace mark.
-    private static let captionSize: CGFloat = 7
-    private static let captionStrength: CGFloat = 0.8
-    private static let captionBaseline: CGFloat = 12
-    private static let pairFontSize: CGFloat = 12.5
-    private static let pairBaseline: CGFloat = 1.5
-    /// Between the two columns.
+    // Pinned limits. Bare numbers side by side cannot be told apart, and with a caption
+    // above each and a bar below, the item was three rows of detail in 21 pt. So a
+    // pinned limit is two rows only: a small caption over a level bar, and no number.
+    // The bar is two points thicker than the bar under a number and as long as a short
+    // name, so two lengths can be compared from a distance. The caption starts where
+    // its bar starts, which reads as a label on it, and is fully inked: the menu bar
+    // lies over the wallpaper, where a grey caption is lost. Its capitals are 6 pt tall
+    // in the condensed face, in which "Claude" is no longer than the 26 pt bar under it;
+    // in the standard face it fits only up to 7.5 pt, and only tracked tighter than the
+    // system sets that size.
+    private static let captionSize: CGFloat = 8.5
+    private static let captionBaseline: CGFloat = 10.5
+    private static let columnBarY: CGFloat = 1.5
+    private static let columnBarHeight: CGFloat = 5
+    /// Left clear on each side of a captioned bar's pace mark.
+    private static let columnMarkGap: CGFloat = 0.5
+    /// A column under a provider's name, and under a period ("5H").
+    private static let nameColumn: CGFloat = 26
+    private static let periodColumn: CGFloat = 18
+    /// Places the pace mark of a captioned bar can take: every half point under a name.
+    private static let columnPaceSteps = nameColumn * 2
+    /// Between two columns.
     static let columnGap: CGFloat = 8
 
     static func image(for content: Content, appearance: NSAppearance) -> NSImage {
@@ -127,20 +148,20 @@ enum StatusGlyph {
         // bar's current appearance; otherwise the image is a template, drawn in black.
         let coloured = content.meters.contains { $0.tone == .warn || $0.tone == .critical }
         let base = coloured ? Palette.resolve(.labelColor, for: appearance) : .black
-        let pieces: [(width: CGFloat, draw: (CGFloat) -> Void)] = content.meters.map { meter in
-            let ink = ink(for: meter.tone, base: base, appearance: appearance)
-            if content.meters.count == 1 {
-                let gauge = Gauge(meter, ink: ink)
-                return (gauge.width, gauge.draw)
-            }
-            let column = Column(meter, ink: ink)
-            return (column.width, column.draw)
+        let pieces: [(width: CGFloat, draw: (CGFloat) -> Void)]
+        if !content.isCaptioned {
+            let gauge = Gauge(content.meters[0], ink: ink(for: content.meters[0].tone, base: base, appearance: appearance))
+            pieces = [(gauge.width, gauge.draw)]
+        } else {
+            let columns = content.meters.map { Column($0, ink: ink(for: $0.tone, base: base, appearance: appearance)) }
+            let width = columnWidth(captionWidths: columns.map(\.captionWidth))
+            pieces = columns.map { column in (width, { column.draw(at: $0, width: width) }) }
         }
         let width = pieces.reduce(columnGap * CGFloat(pieces.count - 1)) { $0 + $1.width }
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
             var x: CGFloat = 0
-            for piece in pieces {
-                piece.draw(x)
+            for (meter, piece) in zip(content.meters, pieces) {
+                draw(faded: meter.tone == .stale) { piece.draw(x) }
                 x += piece.width + columnGap
             }
             return true
@@ -153,13 +174,24 @@ enum StatusGlyph {
         switch tone {
         case .warn, .critical:
             let accent = Palette.resolve(tone == .critical ? Palette.red : Palette.amber, for: appearance)
-            return Ink(digits: tone == .critical ? accent : base, track: base.withAlphaComponent(0.3), accent: accent, neutral: base)
+            return Ink(text: tone == .critical ? accent : base, track: base.withAlphaComponent(0.3), accent: accent, neutral: base)
         case .calm, .stale, .none:
-            // A stale reading is the same drawing, faded.
-            let strength: CGFloat = tone == .stale ? 0.45 : 1
-            let solid = base.withAlphaComponent(base.alphaComponent * strength)
-            return Ink(digits: solid, track: base.withAlphaComponent(0.3 * strength), accent: solid, neutral: solid)
+            return Ink(text: base, track: base.withAlphaComponent(0.3), accent: base, neutral: base)
         }
+    }
+
+    /// A stale reading is the same drawing, faded as one piece. Drawn part by part in
+    /// a fainter ink, the fill lay over its track and came out darker than the rest.
+    private static let staleStrength: CGFloat = 0.45
+
+    private static func draw(faded: Bool, _ drawing: () -> Void) {
+        guard faded, let context = NSGraphicsContext.current?.cgContext else { return drawing() }
+        context.saveGState()
+        context.setAlpha(staleStrength)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        drawing()
+        context.endTransparencyLayer()
+        context.restoreGState()
     }
 
     /// The mark shown before any reading: three usage meters crossed by a pace tick.
@@ -182,7 +214,7 @@ enum StatusGlyph {
         return image
     }
 
-    /// One meter alone, measured and inked: its number over the level bar.
+    /// The meter without a caption, measured and inked: its number over the level bar.
     private struct Gauge {
         let meter: Meter
         let ink: Ink
@@ -195,51 +227,60 @@ enum StatusGlyph {
             self.meter = meter
             self.ink = ink
             font = StatusGlyph.digitFont(for: meter.text, size: StatusGlyph.fontSize)
-            digits = NSAttributedString(string: meter.text, attributes: [.font: font, .foregroundColor: ink.digits])
+            digits = NSAttributedString(string: meter.text, attributes: [.font: font, .foregroundColor: ink.text])
             textWidth = digits.size().width
             width = max(StatusGlyph.minimumWidth, ceil(textWidth))
         }
 
         func draw(at x: CGFloat) {
             digits.draw(at: StatusGlyph.origin(of: font, centred: textWidth, in: width, at: x, baseline: StatusGlyph.baseline))
-            let bar = NSRect(x: x, y: StatusGlyph.barY, width: width, height: StatusGlyph.barHeight)
-            let paceX = meter.pace.map { x + min(width - 1, max(1, (width * $0 * 2).rounded() / 2)) }
-            StatusGlyph.level(in: bar, fraction: meter.fraction, paceX: paceX, track: ink.track, fill: ink.accent)
-            if let paceX {
-                ink.neutral.setFill()
-                NSBezierPath(roundedRect: NSRect(x: paceX - 0.5, y: bar.minY - 1, width: 1, height: bar.height + 2), xRadius: 0.5, yRadius: 0.5).fill()
-            }
+            StatusGlyph.bar(in: NSRect(x: x, y: StatusGlyph.barY, width: width, height: StatusGlyph.barHeight), meter: meter, ink: ink)
         }
     }
 
-    /// One of two meters side by side, measured and inked: its caption over its number.
-    /// The column is as wide as the wider of the two, so with a name for a caption it
-    /// keeps its width while the reading moves between one digit and two.
+    /// A pinned limit, measured and inked: its caption over its level bar. The state
+    /// shows in the bar, amber ahead of pace and red near the limit. Near the limit the
+    /// bar may be a sliver (seven percent left of 26 pt), so there the caption turns red
+    /// as well.
     private struct Column {
-        let font: NSFont
-        let digits: NSAttributedString
-        let digitsWidth: CGFloat
+        let meter: Meter
+        let ink: Ink
         let captionFont: NSFont
         let caption: NSAttributedString
         let captionWidth: CGFloat
-        let width: CGFloat
 
         init(_ meter: Meter, ink: Ink) {
-            font = StatusGlyph.digitFont(for: meter.text, size: StatusGlyph.pairFontSize)
-            // The number alone carries the state: amber ahead of pace, red near the limit.
-            digits = NSAttributedString(string: meter.text, attributes: [.font: font, .foregroundColor: ink.accent])
-            digitsWidth = digits.size().width
-            captionFont = .systemFont(ofSize: StatusGlyph.captionSize, weight: .semibold)
-            let quiet = ink.neutral.withAlphaComponent(ink.neutral.alphaComponent * StatusGlyph.captionStrength)
-            caption = NSAttributedString(string: meter.caption, attributes: [.font: captionFont, .foregroundColor: quiet])
+            self.meter = meter
+            self.ink = ink
+            captionFont = .systemFont(ofSize: StatusGlyph.captionSize, weight: .semibold, width: .condensed)
+            caption = NSAttributedString(string: meter.caption, attributes: [.font: captionFont, .foregroundColor: ink.text])
             captionWidth = caption.size().width
-            width = ceil(max(digitsWidth, captionWidth))
         }
 
-        func draw(at x: CGFloat) {
-            digits.draw(at: StatusGlyph.origin(of: font, centred: digitsWidth, in: width, at: x, baseline: StatusGlyph.pairBaseline))
-            caption.draw(at: StatusGlyph.origin(of: captionFont, centred: captionWidth, in: width, at: x, baseline: StatusGlyph.captionBaseline))
+        func draw(at x: CGFloat, width: CGFloat) {
+            // draw(at:) takes the bottom-left corner of the line, one descent (a
+            // negative number) below the baseline.
+            caption.draw(at: NSPoint(x: x, y: StatusGlyph.captionBaseline + captionFont.descender))
+            let bar = NSRect(x: x, y: StatusGlyph.columnBarY, width: width, height: StatusGlyph.columnBarHeight)
+            StatusGlyph.bar(in: bar, meter: meter, ink: ink, gap: StatusGlyph.columnMarkGap)
         }
+    }
+
+    /// The width every column takes. Two bars are compared by eye, so they are one
+    /// length: 18 pt under periods, 26 pt under names, and wider only for a caption that
+    /// would not fit.
+    static func columnWidth(captionWidths: [CGFloat]) -> CGFloat {
+        let widest = ceil(captionWidths.max() ?? 0)
+        return widest <= periodColumn ? periodColumn : max(nameColumn, widest)
+    }
+
+    /// A meter's level bar with its pace mark, which stands a point above and below it.
+    private static func bar(in rect: NSRect, meter: Meter, ink: Ink, gap: CGFloat = 1) {
+        let paceX = meter.pace.map { rect.minX + min(rect.width - 1, max(1, (rect.width * $0 * 2).rounded() / 2)) }
+        level(in: rect, fraction: meter.fraction, paceX: paceX, track: ink.track, fill: ink.accent, gap: gap)
+        guard let paceX else { return }
+        ink.neutral.setFill()
+        NSBezierPath(roundedRect: NSRect(x: paceX - 0.5, y: rect.minY - 1, width: 1, height: rect.height + 2), xRadius: 0.5, yRadius: 0.5).fill()
     }
 
     /// Where draw(at:) puts a line of text so that it is centred in a column, to the
@@ -250,7 +291,8 @@ enum StatusGlyph {
     }
 
     /// A track with its filled part. Around the pace mark both leave a small gap, so
-    /// the mark reads whether it crosses the fill or the empty track.
+    /// the mark reads whether it crosses the fill or the empty track. The gap is clear,
+    /// not painted in a background colour: the menu bar shows the wallpaper through it.
     static func level(in rect: NSRect, fraction: CGFloat, paceX: CGFloat?, track: NSColor, fill: NSColor, gap: CGFloat = 1) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }

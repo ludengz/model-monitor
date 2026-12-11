@@ -5,10 +5,12 @@ public struct MenuBarView: Decodable, Equatable {
     public enum State: String, Decodable { case live, partial, offline, connecting, empty }
     public enum Tone: String, Decodable { case calm, warn, critical, stale, none }
 
-    /// One limit as the status item draws it. Alone it is a number over a level bar;
-    /// beside a second one it is a number under its caption.
+    /// One limit as the status item draws it. A pinned limit has a caption and is a
+    /// level bar under it, without the number; the limit the menu bar chose by itself
+    /// has none and is a number over a level bar.
     public struct Meter: Decodable, Equatable {
-        /// What tells two meters apart ("Claude", "7D"). Empty for a meter shown alone.
+        /// Names a pinned limit ("Claude"), or tells two of one provider apart ("7D").
+        /// Empty for the limit the menu bar chose by itself.
         public var caption: String
         public var text: String
         public var fraction: Double
@@ -96,7 +98,7 @@ public struct MenuBarView: Decodable, Equatable {
     }
 
     /// A caption is drawn only when it is a few letters and digits; anything else is
-    /// left out, and the number stands without one.
+    /// left out, and the meter stands without one.
     private static func caption(_ text: String) -> String {
         text.count <= maximumCaption && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " ") } ? text : ""
     }

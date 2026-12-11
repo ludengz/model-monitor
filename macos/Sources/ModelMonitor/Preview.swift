@@ -79,12 +79,16 @@ enum Preview {
             .init([meter("91", 0.91, 0.6, .critical)]),
             .init([meter("100", 1, 0.9, .critical)]),
             .init([meter("30", 0.30, 0.2, .stale)]),
-            // Two pinned limits: template while both are calm, coloured once either is not.
-            .init([meter("6", 0.06, 0.88, .calm, "Claude"), meter("10", 0.10, 0.88, .calm, "Fable")]),
-            .init([meter("40", 0.40, 0.71, .calm, "Claude"), meter("53", 0.53, 0.71, .calm, "Fable")]),
-            .init([meter("38", 0.38, 0.6, .calm, "Claude"), meter("66", 0.66, 0.55, .warn, "Fable")]),
+            // Pinned limits are captioned bars. One alone, ahead of its pace.
+            .init([meter("34", 0.34, 0.45, .warn, "Claude")]),
+            // Two, counting down as the design draws them: within their pace (a
+            // template), one ahead of its pace, one nearly used up, out of date.
+            .init([meter("52", 0.52, 0.45, .calm, "Claude"), meter("59", 0.59, 0.45, .calm, "Fable")]),
+            .init([meter("34", 0.34, 0.45, .warn, "Claude"), meter("59", 0.59, 0.45, .calm, "Fable")]),
+            .init([meter("7", 0.07, 0.38, .critical, "5H"), meter("34", 0.34, 0.45, .warn, "7D")]),
+            .init([meter("34", 0.34, 0.45, .stale, "Claude"), meter("59", 0.59, 0.45, .stale, "Fable")]),
+            // And counting up: the bar grows past its pace mark.
             .init([meter("72", 0.72, 0.6, .warn, "Claude"), meter("91", 0.91, 0.6, .critical, "Codex")]),
-            .init([meter("100", 1, 0.9, .critical, "5H"), meter("30", 0.30, 0.2, .stale, "7D")]),
         ]
         let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) }
         let spacing: CGFloat = 16

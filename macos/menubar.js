@@ -7,7 +7,7 @@
   const inNode = typeof module !== "undefined" && module.exports;
   const model = inNode ? require("../monitor/model") : root.MonitorModel;
   const PERIOD_NAME = { "5H": "5-hour", "7D": "weekly" };
-  // The status item has room for two numbers side by side.
+  // The status item has room for two limits side by side.
   const MAX_PINNED = 2;
 
   // The bridge snapshot, or null for anything else that answered on the port.
@@ -68,10 +68,11 @@
     // Before the first reading the one state names no limit, and nothing is shown.
     const shown = states.map(state => ({ state, m: list.find(m => m.id === state.id) })).filter(({ m }) => m);
     const shownIds = shown.map(({ m }) => m.id);
-    // Two numbers side by side need names: the providers, or for two limits of one
-    // provider their periods. One number is the pinned limit, or the one the menu marks.
+    // A pinned limit is drawn as a bar, which needs a name: its provider, or for two
+    // limits of one provider their periods. The limit the menu bar chose by itself is
+    // a bare number, and the menu marks which one it is.
     const sameProvider = new Set(shown.map(({ m }) => m.provider)).size === 1;
-    const caption = m => (shown.length < 2 ? "" : sameProvider ? m.period : m.provider);
+    const caption = m => (shown.length > 1 && sameProvider ? m.period : pinned.length ? m.provider : "");
     // Each state's tooltip opens with its own reading, then lists every provider.
     const tooltip = [...states.map(state => state.tooltip.split("\n")[0]), ...states[0].tooltip.split("\n").slice(1)].join("\n");
     const groups = rows

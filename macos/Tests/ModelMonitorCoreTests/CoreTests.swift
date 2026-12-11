@@ -110,6 +110,10 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().pinned, [])
         XCTAssertEqual(try view().status.meters.map(\.text), ["30"])
         XCTAssertEqual(try view().status.meters.map(\.caption), [""])
+
+        // One pinned limit keeps its name, so that it is drawn as the bar it was in a pair.
+        engine.togglePin("claude.weekly")
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude"])
     }
 
     func testAnAlertIsHandedOverOnce() throws {

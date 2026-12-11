@@ -133,7 +133,7 @@ final class MenuTests: XCTestCase {
         let content = StatusGlyph.Content(pair.status)
         XCTAssertEqual(content.meters.map(\.text), ["40", "30"])
         XCTAssertEqual(content.meters.map(\.tone), [.calm, .warn])
-        // Each number under the name that tells it from the other.
+        // Each bar under the name that tells it from the other.
         XCTAssertEqual(content.meters.map(\.caption), ["Claude", "Codex"])
         XCTAssertEqual(StatusItemAccessibility.value(pair.status), "Claude 7D 40% used, Codex 7D 30% used")
         // The item keeps its name, so a menu bar manager still knows it as the same item.
@@ -270,26 +270,124 @@ final class StatusGlyphTests: XCTestCase {
         XCTAssertEqual(StatusGlyph.image(for: .init([]), appearance: dark).size, NSSize(width: 16, height: 18))
     }
 
-    func testTwoMetersAreCaptionedNumbers() {
+    func testTwoMetersAreCaptionedBars() {
         func named(_ claude: String, _ fable: String) -> NSImage {
             pair(meter(claude, .calm, caption: "Claude"), meter(fable, .calm, caption: "Fable"))
         }
+        // Two 26 pt columns, 8 pt apart: about the width of the menu bar clock's time.
         let size = named("6", "10").size
-        XCTAssertEqual(size.height, 18)
-        // Wider than two bare numbers were (39 pt), since each column is as wide as its
-        // name, and still well under the width of the menu bar clock.
-        XCTAssertGreaterThan(size.width, 39)
-        XCTAssertLessThanOrEqual(size.width, 56)
-        // The names set the width, so the item does not shift its neighbours as the
-        // readings move between one digit and two.
+        XCTAssertEqual(size, NSSize(width: 60, height: 18))
+        // No number is drawn, so no reading changes the width.
         XCTAssertEqual(named("40", "53").size, size)
-        XCTAssertEqual(named("9", "99").size, size)
-        // Under a short caption the digits set it.
-        let periods = pair(meter("12", .calm, caption: "5H"), meter("100", .critical, caption: "7D")).size
-        XCTAssertLessThan(periods.width, size.width)
-        XCTAssertEqual(periods.height, 18)
-        // One meter alone is still the number over its bar, as wide as an icon.
+        XCTAssertEqual(named("100", "9").size, size)
+        // Two periods of one provider are short captions over shorter bars.
+        XCTAssertEqual(pair(meter("12", .calm, caption: "5H"), meter("100", .critical, caption: "7D")).size, NSSize(width: 44, height: 18))
+        // The limit the menu bar chose by itself has no caption and is still the number
+        // over its bar, as wide as an icon.
         XCTAssertEqual(image("40", .calm).size, NSSize(width: 17, height: 18))
+    }
+
+    func testOnePinnedLimitIsACaptionedBarToo() {
+        // Unpinning one of two must not turn the other back into a number: a pinned
+        // limit carries its name, and a named meter is drawn as a bar.
+        let alone = StatusGlyph.image(for: .init([meter("40", .calm, fraction: 0.5, pace: 0.75, caption: "Claude")]), appearance: dark)
+        XCTAssertEqual(alone.size, NSSize(width: 26, height: 18))
+        let drawn = bitmap(alone)
+        XCTAssertEqual(alpha(drawn, x: 6, y: 4), 1, accuracy: 0.02, "the filled part")
+        XCTAssertEqual(alpha(drawn, x: 16, y: 4), 0.3, accuracy: 0.02, "the track beyond it")
+        XCTAssertEqual(alpha(drawn, x: 19.25, y: 4), 1, accuracy: 0.02, "the pace mark")
+
+        // Its pace mark has the places of the 26 pt bar it is drawn on.
+        func content(pace: Double) -> StatusGlyph.Content {
+            .init(MenuBarView.Status(meters: [.init(caption: "Claude", text: "40", fraction: 0.4, pace: pace, tone: .calm)], tooltip: "", spoken: ""))
+        }
+        XCTAssertEqual(content(pace: 0.7), content(pace: 0.7 + 10.0 / (7 * 86400)))
+        XCTAssertNotEqual(content(pace: 0.7), content(pace: 0.7 + 1.0 / 52))
+    }
+
+    func testBothBarsOfAPairAreOneLength() {
+        // Two bars are compared by eye, so a caption too long for a column widens both.
+        let size = pair(meter("40", .calm, caption: "Antigravity"), meter("53", .calm, fraction: 1, pace: nil, caption: "Kimi")).size
+        let column = (size.width - StatusGlyph.columnGap) / 2
+        XCTAssertGreaterThan(column, 26)
+        XCTAssertEqual(column, column.rounded())
+        let drawn = bitmap(pair(meter("40", .calm, caption: "Antigravity"), meter("53", .calm, fraction: 1, pace: nil, caption: "Kimi")))
+        // The short name's bar reaches as far as the long name's column.
+        XCTAssertEqual(alpha(drawn, x: size.width - 3, y: 4), 1, accuracy: 0.02)
+    }
+
+    func testAPairsBarShowsTheLevelAndThePaceMark() {
+        // Half used, with an even pace three quarters along: the mark stands at 19.5 pt
+        // of the 26 pt bar, which is 5 pt thick, between 1.5 and 6.5 pt from the bottom.
+        let drawn = bitmap(pair(meter("50", .calm, fraction: 0.5, pace: 0.75, caption: "Claude"), meter("53", .calm, caption: "Fable")))
+        XCTAssertEqual(alpha(drawn, x: 6, y: 4), 1, accuracy: 0.02, "the filled part")
+        XCTAssertEqual(alpha(drawn, x: 16, y: 4), 0.3, accuracy: 0.02, "the track beyond it")
+        XCTAssertEqual(alpha(drawn, x: 19.25, y: 4), 1, accuracy: 0.02, "the pace mark")
+        XCTAssertEqual(alpha(drawn, x: 19.75, y: 4), 1, accuracy: 0.02, "the pace mark")
+        XCTAssertEqual(alpha(drawn, x: 6, y: 6), 1, accuracy: 0.02, "the top of the bar")
+        XCTAssertEqual(alpha(drawn, x: 6, y: 1.5), 1, accuracy: 0.02, "the bottom of the bar")
+        // The mark stands a point above and a point below the bar. Its ends are round,
+        // so the last half point of each is not solid.
+        XCTAssertGreaterThan(alpha(drawn, x: 19.25, y: 7), 0.5)
+        XCTAssertGreaterThan(alpha(drawn, x: 19.25, y: 0.5), 0.5)
+        XCTAssertEqual(alpha(drawn, x: 19.25, y: 6.5), 1, accuracy: 0.02)
+        XCTAssertEqual(alpha(drawn, x: 19.25, y: 1), 1, accuracy: 0.02)
+        XCTAssertEqual(alpha(drawn, x: 16, y: 7), 0, accuracy: 0.02)
+        XCTAssertEqual(alpha(drawn, x: 16, y: 1), 0, accuracy: 0.02)
+        // Half a point on each side of the mark is left clear, not painted over: the
+        // menu bar shows the wallpaper through it.
+        XCTAssertEqual(alpha(drawn, x: 18.5, y: 4), 0, accuracy: 0.02, "the gap before the mark")
+        XCTAssertEqual(alpha(drawn, x: 20, y: 4), 0, accuracy: 0.02, "the gap after the mark")
+        XCTAssertEqual(alpha(drawn, x: 18, y: 4), 0.3, accuracy: 0.02)
+        XCTAssertEqual(alpha(drawn, x: 20.5, y: 4), 0.3, accuracy: 0.02)
+        // Between the columns nothing is drawn.
+        XCTAssertEqual(alpha(drawn, x: 30, y: 4), 0, accuracy: 0.02)
+    }
+
+    func testAPairsCaptionStartsWhereItsBarStarts() {
+        // A name is a label on its bar: it starts at the bar's left end. Centred, "Fable"
+        // would start three points into its column.
+        let drawn = bitmap(pair(meter("40", .calm, caption: "Claude"), meter("53", .calm, caption: "Fable")))
+        let second: CGFloat = 26 + StatusGlyph.columnGap
+        // The upper part of the name, clear of anything else in the column.
+        let name = captionInk(drawn, from: second, to: second + 26).filter { $0.y >= 11 }
+        XCTAssertFalse(name.isEmpty)
+        XCTAssertLessThan(name.map(\.x).min() ?? .infinity, second + 1.5)
+        // And it is fully inked, not the quieter grey of a secondary label.
+        XCTAssertEqual(name.map { alpha(drawn, x: $0.x, y: $0.y) }.max() ?? 0, 1, accuracy: 0.02)
+        // Its capitals are six points tall, and it stands clear of the pace mark below.
+        let whole = captionInk(drawn, from: second, to: second + 26)
+        XCTAssertGreaterThanOrEqual(whole.map(\.y).max() ?? 0, 16)
+        XCTAssertGreaterThanOrEqual(whole.map(\.y).min() ?? 0, 10)
+    }
+
+    func testAPairSaysItsStateInColour() {
+        func isRed(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.greenComponent < 0.6 && color.blueComponent < 0.6 }
+        func isAmber(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.greenComponent > 0.6 && color.blueComponent < 0.6 }
+        func isNeutral(_ color: NSColor) -> Bool { abs(color.redComponent - color.greenComponent) < 0.05 && abs(color.greenComponent - color.blueComponent) < 0.05 }
+        let second: CGFloat = 26 + StatusGlyph.columnGap
+
+        // Ahead of pace: the bar turns amber and the name keeps the menu bar's ink.
+        let warned = bitmap(pair(meter("40", .calm, caption: "Claude"), meter("66", .warn, fraction: 0.66, pace: 0.5, caption: "Fable")))
+        XCTAssertTrue(isAmber(color(warned, x: second + 4, y: 4)))
+        XCTAssertTrue(isNeutral(color(warned, x: 4, y: 4)))
+        let warnedName = solidCaptionInk(warned, from: second, to: second + 26)
+        XCTAssertFalse(warnedName.isEmpty)
+        XCTAssertTrue(warnedName.allSatisfy(isNeutral))
+
+        // Nearly used up: seven percent left is a sliver of red, so the name turns red too.
+        let critical = bitmap(pair(meter("40", .calm, caption: "Claude"), meter("7", .critical, fraction: 0.07, pace: 0.4, caption: "Fable")))
+        XCTAssertTrue(isRed(color(critical, x: second + 1, y: 4)))
+        let criticalName = solidCaptionInk(critical, from: second, to: second + 26)
+        XCTAssertFalse(criticalName.isEmpty)
+        XCTAssertTrue(criticalName.allSatisfy(isRed))
+        // The limit beside it stays as it was.
+        XCTAssertTrue(solidCaptionInk(critical, from: 0, to: 26).allSatisfy(isNeutral))
+
+        // An out-of-date reading is the same drawing, faded.
+        let stale = bitmap(pair(meter("40", .calm, caption: "Claude"), meter("53", .stale, fraction: 0.5, pace: nil, caption: "Fable")))
+        XCTAssertEqual(alpha(stale, x: second + 4, y: 4), 0.45, accuracy: 0.02)
+        XCTAssertEqual(alpha(stale, x: 4, y: 4), 1, accuracy: 0.02)
     }
 
     func testAPairIsRedrawnOnlyWhenWhatItShowsChanges() {
@@ -302,11 +400,63 @@ final class StatusGlyphTests: XCTestCase {
         XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([right, left]))
         XCTAssertNotEqual(StatusGlyph.Content([left]), StatusGlyph.Content([left, right]))
 
-        // A pair has no bar, so neither a level nor a pace mark makes it a new picture.
-        // Alone, the same meter draws both.
-        let moved = meter("40", .calm, fraction: 0.9, pace: 0.9, caption: "Claude")
-        XCTAssertEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([moved, right]))
-        XCTAssertNotEqual(StatusGlyph.Content([left]), StatusGlyph.Content([moved]))
+        // Each column is a bar, so its level and its pace mark are part of the picture.
+        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([meter("40", .calm, fraction: 0.9, caption: "Claude"), right]))
+        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([meter("40", .calm, pace: 0.9, caption: "Claude"), right]))
+    }
+
+    func testAPairsPaceMarkIsComparedAsItIsDrawn() {
+        func content(pace: Double) -> StatusGlyph.Content {
+            .init(MenuBarView.Status(meters: [
+                .init(caption: "Claude", text: "40", fraction: 0.4, pace: pace, tone: .calm),
+                .init(caption: "Fable", text: "53", fraction: 0.53, pace: 0.5, tone: .calm),
+            ], tooltip: "", spoken: ""))
+        }
+        // Ten seconds of a week moves the mark far less than the half point it is drawn to.
+        XCTAssertEqual(content(pace: 0.7), content(pace: 0.7 + 10.0 / (7 * 86400)))
+        // Half a point along a 26 pt bar is a move that shows.
+        XCTAssertNotEqual(content(pace: 0.7), content(pace: 0.7 + 1.0 / 52))
+    }
+
+    /// The image as the menu bar would rasterise it on a Retina display.
+    private func bitmap(_ image: NSImage) -> NSBitmapImageRep {
+        let scale: CGFloat = 2
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(image.size.width * scale), pixelsHigh: Int(image.size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        rep.size = image.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
+    }
+
+    /// The pixel that covers a point of the image, measured from its bottom-left corner.
+    private func color(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> NSColor {
+        rep.colorAt(x: Int(x * 2), y: rep.pixelsHigh - 1 - Int(y * 2)) ?? .clear
+    }
+
+    private func alpha(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> CGFloat {
+        color(rep, x: x, y: y).alphaComponent
+    }
+
+    /// Where a caption left ink between two x positions: the points above the bar and its pace mark.
+    private func captionInk(_ rep: NSBitmapImageRep, from: CGFloat, to: CGFloat) -> [NSPoint] {
+        var points: [NSPoint] = []
+        for x in stride(from: from, to: to, by: 0.5) {
+            for y in stride(from: CGFloat(8), to: 18, by: 0.5) where alpha(rep, x: x, y: y) > 0.1 {
+                points.append(NSPoint(x: x, y: y))
+            }
+        }
+        return points
+    }
+
+    /// The colours of a caption's solid pixels, which are not thinned out at an edge. In a
+    /// coloured image the fullest ink is the label colour, which is not quite opaque.
+    private func solidCaptionInk(_ rep: NSBitmapImageRep, from: CGFloat, to: CGFloat) -> [NSColor] {
+        captionInk(rep, from: from, to: to).map { color(rep, x: $0.x, y: $0.y) }.filter { $0.alphaComponent > 0.6 }
     }
 
     func testEveryStateDraws() {

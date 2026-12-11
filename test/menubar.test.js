@@ -119,15 +119,17 @@ test("two pinned limits show side by side, in the order the menu lists them", ()
   assert.equal(left.status.spoken, "Claude 7D 60% left, Codex 7D 70% left");
 });
 
-test("two meters are captioned by what tells them apart", () => {
+test("pinned limits are captioned, two by what tells them apart", () => {
   const captions = (...ids) => {
     const { storage } = hostStore();
     for (const id of ids) menubar.togglePin(storage, id);
     return menubar.view(WEEKLY, true, storage, NOW).status.meters.map(meter => meter.caption);
   };
-  // One number needs no caption: it is the limit that was pinned, or the one marked in the menu.
+  // The limit the menu bar chose by itself is a bare number: the menu marks which.
   assert.deepEqual(captions(), [""]);
-  assert.deepEqual(captions("fable.weekly"), [""]);
+  // A pinned limit is a bar under its provider's name, alone as beside a second one.
+  assert.deepEqual(captions("fable.weekly"), ["Fable"]);
+  assert.deepEqual(captions("codex.fiveHour"), ["Codex"]);
   // Different providers: their names, whatever the periods.
   assert.deepEqual(captions("claude.weekly", "fable.weekly"), ["Claude", "Fable"]);
   assert.deepEqual(captions("codex.fiveHour", "claude.weekly"), ["Claude", "Codex"]);

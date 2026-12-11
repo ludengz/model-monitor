@@ -30,8 +30,8 @@ The card finds the Y70 by display identity, or else a tall secondary screen. Wit
 On a Mac the same limits live in the menu bar, as one item no wider than an icon: the number over a thin bar with the pace tick.
 
 - **Colour only when it matters.** Within pace, the item is drawn like every other menu bar icon. The bar turns amber when the limit is ahead of pace, and the number turns red from 90%.
-- **Click for every limit.** Each row has the bar, the reset and the forecast. Click a row to keep that limit in the menu bar. Automatic goes back to the one most at risk, and marks it with a dot.
-- **Two numbers at once.** Click a second row and both limits sit side by side, each under its name: `Claude 6`, `Fable 10`. A number turns amber when its limit is ahead of pace and red from 90%. Click a pinned row to take it out again.
+- **Click for every limit.** Each row has the bar, the reset and the forecast. Click a row to keep that limit in the menu bar, as a bar under its name. Automatic goes back to the number of the one most at risk, and marks it with a dot.
+- **Two limits at once.** Click a second row and both limits sit side by side, each a bar under its name. The bars are the ones in the menu: with Show Percent Left they drain, and a bar shorter than its pace tick is ahead of pace. A bar turns amber when its limit is ahead of pace; from 90% the bar and its name turn red. Click a pinned row to take it out again.
 - **Settings in the same menu.** Show Percent Left, Notify at Limits, Launch at Login.
 - **Alerts** follow the same rules as on Windows. They are silent, and the permission prompt appears only when the first one is due.
 
