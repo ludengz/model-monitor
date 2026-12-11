@@ -245,7 +245,7 @@ internal sealed class MonitorWindow : Form
         // --monitor off starts without the card; any other value picks its display.
         if (Program.RequestedMonitor == "off") settings.ShowCard = false;
         else if (Program.RequestedMonitor is not null) { settings.MonitorId = Program.RequestedMonitor; settings.ShowCard = true; }
-        flyout = new TrayFlyout(() => menu.Show(Cursor.Position), OnPanelState);
+        flyout = new TrayFlyout(ShowMenu, OnPanelState);
         using (var brand = IconArt.Brand(SystemInformation.SmallIconSize.Width))
             tray = new NotifyIcon { Icon = IconArt.ToIcon(brand), Text = trayText, Visible = true, ContextMenuStrip = menu };
         // Left click opens the usage panel; right click keeps the settings menu.
@@ -339,8 +339,22 @@ internal sealed class MonitorWindow : Form
         if (e.Source != Program.Url) return;
         string? command = null;
         try { command = e.TryGetWebMessageAsString(); } catch { }
-        if (command == "menu") menu.Show(Cursor.Position);
+        if (command == "menu") ShowMenu();
         if (command == "drag" && !settings.Locked) { ReleaseCapture(); SendMessage(Handle, 0x00A1, 2, 0); }
+    }
+
+    // WinForms closes a context menu at once when its app is not in the foreground,
+    // which is the case for a menu opened from a page: the card never activates, and
+    // the usage panel hides as its settings button opens the menu. The tray icon's
+    // right click works because NotifyIcon first makes its hidden window foreground;
+    // this does the same with a hidden window of its own.
+    private readonly NativeWindow menuOwner = new();
+    internal void ShowMenu()
+    {
+        if (closing) return;
+        if (menuOwner.Handle == 0) menuOwner.CreateHandle(new CreateParams());
+        SetForegroundWindow(menuOwner.Handle);
+        menu.Show(Cursor.Position);
     }
 
     // The tray state and alerts come from the usage panel page, which always runs;
@@ -546,6 +560,7 @@ internal sealed class MonitorWindow : Form
         topmostGuard?.Dispose();
         SystemEvents.DisplaySettingsChanged -= DisplayChanged;
         SystemEvents.PowerModeChanged -= PowerChanged;
+        menuOwner.DestroyHandle();
         timer.Stop(); timer.Dispose(); alertTimer.Stop(); alertTimer.Dispose(); flyout.Dispose(); tray.Visible = false; tray.Icon?.Dispose(); tray.Dispose(); menu.Dispose();
         base.OnFormClosed(e);
     }
@@ -564,6 +579,7 @@ internal sealed class MonitorWindow : Form
     }
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);

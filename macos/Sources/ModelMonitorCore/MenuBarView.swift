@@ -1,0 +1,122 @@
+import Foundation
+
+/// What the status item and its menu draw, as macos/menubar.js describes it.
+public struct MenuBarView: Decodable, Equatable {
+    public enum State: String, Decodable { case live, partial, offline, connecting, empty }
+    public enum Tone: String, Decodable { case calm, warn, critical, stale, none }
+
+    /// One limit as the status item draws it. Alone it is a number over a level bar;
+    /// beside a second one it is a number under its caption.
+    public struct Meter: Decodable, Equatable {
+        /// What tells two meters apart ("Claude", "7D"). Empty for a meter shown alone.
+        public var caption: String
+        public var text: String
+        public var fraction: Double
+        public var pace: Double?
+        public var tone: Tone
+
+        public init(caption: String = "", text: String, fraction: Double, pace: Double?, tone: Tone) {
+            self.caption = caption
+            self.text = text
+            self.fraction = fraction
+            self.pace = pace
+            self.tone = tone
+        }
+    }
+
+    public struct Status: Decodable, Equatable {
+        /// Left to right: one meter, two when two limits are pinned, none before the
+        /// first reading.
+        public var meters: [Meter]
+        public var tooltip: String
+        public var spoken: String
+
+        public init(meters: [Meter], tooltip: String, spoken: String) {
+            self.meters = meters
+            self.tooltip = tooltip
+            self.spoken = spoken
+        }
+    }
+
+    public struct Item: Decodable, Equatable {
+        public var id: String
+        public var period: String
+        public var value: String
+        public var fraction: Double
+        public var pace: Double?
+        public var tone: Tone
+        public var stale: Bool
+        public var reset: String
+        public var clock: String
+        public var forecast: String
+        public var forecastTone: Tone
+        public var shown: Bool
+        public var pinned: Bool
+        public var spoken: String
+    }
+
+    public struct Group: Decodable, Equatable {
+        public var key: String
+        public var name: String
+        public var stale: Bool
+        public var staleAge: String
+        public var items: [Item]
+    }
+
+    public var state: State
+    public var status: Status
+    public var groups: [Group]
+    /// The pinned limits that are shown, oldest first. Empty: the model chooses.
+    public var pinned: [String]
+    public var remaining: Bool
+    public var notify: Bool
+
+    /// How many meters the status item draws side by side.
+    public static let maximumMeters = 2
+
+    /// The longest caption the status item draws.
+    public static let maximumCaption = 12
+
+    /// The host draws what the model chose, but only within what the status item can
+    /// show: two meters, each up to three digits, a level between empty and full, and
+    /// a caption that is a short plain name.
+    public func validated() -> MenuBarView {
+        var copy = self
+        copy.status.meters = copy.status.meters
+            .filter { (1...3).contains($0.text.count) && $0.text.allSatisfy { $0.isASCII && $0.isNumber } }
+            .prefix(Self.maximumMeters)
+            .map { Meter(caption: Self.caption($0.caption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone) }
+        for group in copy.groups.indices {
+            for item in copy.groups[group].items.indices {
+                copy.groups[group].items[item].fraction = Self.unit(copy.groups[group].items[item].fraction)
+                copy.groups[group].items[item].pace = copy.groups[group].items[item].pace.map(Self.unit)
+            }
+        }
+        return copy
+    }
+
+    /// A caption is drawn only when it is a few letters and digits; anything else is
+    /// left out, and the number stands without one.
+    private static func caption(_ text: String) -> String {
+        text.count <= maximumCaption && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " ") } ? text : ""
+    }
+
+    private static func unit(_ value: Double) -> Double {
+        value.isFinite ? min(1, max(0, value)) : 0
+    }
+}
+
+public struct UsageAlert: Decodable, Equatable {
+    public var title: String
+    public var text: String
+    public var level: String
+
+    public init(title: String, text: String, level: String) {
+        self.title = title
+        self.text = text
+        self.level = level
+    }
+
+    /// Good news, such as a limit that has reset.
+    public var isInfo: Bool { level == "info" }
+}

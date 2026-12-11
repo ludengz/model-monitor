@@ -45,6 +45,7 @@ const {
   logProviderRecovered,
   writeJsonAtomic,
 } = require("../codex-usage-bridge");
+const bridge = require("../codex-usage-bridge");
 function rateLimitResult() {
   return {
     rateLimits: {
@@ -626,11 +627,15 @@ test("does not call Claude again before its poll interval during Codex restart b
   }
 });
 
-test("reads the current Windows process identity for lock validation", () => {
-  const identity = probeProcessIdentity(process.pid);
+test(
+  "reads the current Windows process identity for lock validation",
+  { skip: process.platform !== "win32" },
+  () => {
+    const identity = probeProcessIdentity(process.pid);
 
-  assert.ok(Number.isFinite(Date.parse(identity.startedAt)));
-});
+    assert.ok(Number.isFinite(Date.parse(identity.startedAt)));
+  },
+);
 
 test("resolves the installed npm Codex entrypoint without a command shell", () => {
   const appData = path.join("C:", "Users", "test", "AppData", "Roaming");
@@ -2297,5 +2302,85 @@ test("a failing Kimi is asked again on a doubling delay while its last usage is 
   assert.deepEqual(
     [undefined, 30_000, 60_000, 480_000, 600_000].map((delay) => nextKimiRetryDelayMs(delay, 30_000)),
     [30_000, 60_000, 120_000, 600_000, 600_000],
+  );
+});
+
+test("reads Claude credentials from the macOS Keychain when no credentials file exists", () => {
+  const calls = [];
+  const options = {
+    platform: "darwin",
+    existsSync: () => false,
+    execFileSyncImpl: (command, args, spawnOptions) => {
+      calls.push({ command, args, spawnOptions });
+      return JSON.stringify({ claudeAiOauth: { accessToken: "keychain-token" } });
+    },
+  };
+
+  const { credentials, source } = bridge.readClaudeCredentials("/nowhere/.credentials.json", options);
+
+  assert.equal(credentials.claudeAiOauth.accessToken, "keychain-token");
+  assert.equal(source, "the macOS Keychain");
+  assert.deepEqual(calls.map((call) => [call.command, call.args]), [
+    ["/usr/bin/security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"]],
+  ]);
+  // stderr is dropped and the call is bounded, so a locked Keychain cannot hang a poll.
+  assert.deepEqual(calls[0].spawnOptions.stdio, ["ignore", "pipe", "ignore"]);
+  assert.ok(calls[0].spawnOptions.timeout <= 5_000);
+});
+
+test("a credentials file comes before the macOS Keychain, and other platforms never ask it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-usage-test-"));
+  const credentialsPath = writeClaudeCredentials(dir);
+  const refuse = () => {
+    throw new Error("the Keychain must not be read");
+  };
+
+  try {
+    const fromFile = bridge.readClaudeCredentials(credentialsPath, { platform: "darwin", execFileSyncImpl: refuse });
+    assert.equal(fromFile.credentials.claudeAiOauth.accessToken, "test-token");
+    assert.equal(fromFile.source, credentialsPath);
+    assert.throws(
+      () => bridge.readClaudeCredentials(path.join(dir, "missing.json"), { platform: "linux", execFileSyncImpl: refuse }),
+      { code: "ENOENT" },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Keychain failures name neither the command nor the secret", () => {
+  const missing = {
+    platform: "darwin",
+    existsSync: () => false,
+    execFileSyncImpl: () => {
+      throw new Error("Command failed: /usr/bin/security find-generic-password -s Claude Code-credentials -w");
+    },
+  };
+  assert.throws(() => bridge.readClaudeCredentials("/nowhere", missing), (error) => {
+    assert.equal(error.message, "Claude Code credentials were not found in the macOS Keychain");
+    return true;
+  });
+
+  // A JSON parse error quotes its input, which here would be the credential itself.
+  const malformed = { ...missing, execFileSyncImpl: () => "secret-token-not-json" };
+  assert.throws(() => bridge.readClaudeCredentials("/nowhere", malformed), (error) => {
+    assert.equal(error.message, "Claude Code credentials in the macOS Keychain are not valid JSON");
+    assert.doesNotMatch(error.message, /secret-token/);
+    return true;
+  });
+});
+
+test("keeps bridge data under Application Support on macOS and unchanged elsewhere", () => {
+  assert.equal(
+    bridge.getAppDir({}, "darwin", "/Users/example"),
+    path.join("/Users/example", "Library", "Application Support", "ModelMonitor"),
+  );
+  assert.equal(
+    bridge.getAppDir({ LOCALAPPDATA: "D:\\Local" }, "win32", "D:\\Home"),
+    path.join("D:\\Local", "ClaudeUsageHwinfoBridge"),
+  );
+  assert.equal(
+    bridge.getAppDir({}, "linux", "/home/example"),
+    path.join("/home/example", "AppData", "Local", "ClaudeUsageHwinfoBridge"),
   );
 });

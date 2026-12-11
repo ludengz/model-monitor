@@ -24,7 +24,7 @@
   const TOOLTIP_LIMIT = 127;
   const PREFS_KEY = "modelMonitor.prefs";
   const ALERTS_KEY = "modelMonitor.alerts";
-  const DEFAULT_PREFS = { pinned: null, remaining: false, alerts: true };
+  const DEFAULT_PREFS = { pinned: null, pinnedAlso: null, remaining: false, alerts: true };
 
   // Countdowns round up, so "1m" lasts until the moment itself; ages round down.
   function duration(ms, round = Math.ceil) {
@@ -317,13 +317,16 @@
     if (!storage) return false;
     try { storage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
   }
+  function isLimitId(id) {
+    return typeof id === "string" && /^[a-z]+\.(fiveHour|weekly)$/.test(id);
+  }
+  // pinned is the limit a tray icon shows, which has room for one number. A host
+  // with room for two (the macOS menu bar) shows pinnedAlso beside it. They never
+  // name the same limit, and pinnedAlso is set only when pinned is.
   function readPrefs(storage) {
     const stored = readJson(storage, PREFS_KEY);
-    return {
-      pinned: typeof stored?.pinned === "string" && /^[a-z]+\.(fiveHour|weekly)$/.test(stored.pinned) ? stored.pinned : null,
-      remaining: stored?.remaining === true,
-      alerts: alertMode(stored?.alerts),
-    };
+    const [pinned = null, pinnedAlso = null] = [...new Set([stored?.pinned, stored?.pinnedAlso].filter(isLimitId))];
+    return { pinned, pinnedAlso, remaining: stored?.remaining === true, alerts: alertMode(stored?.alerts) };
   }
   // true: a notification and a highlight on the card. "quiet": the highlight only.
   // false: neither.
@@ -331,7 +334,7 @@
     return value === false ? false : value === "quiet" ? "quiet" : true;
   }
   function writePrefs(storage, prefs) {
-    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts) });
+    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || null, remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts) });
   }
   // Fetches the bridge snapshot for both pages. The timeout bounds a hung request
   // so it cannot freeze polling; anything unusable throws.

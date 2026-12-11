@@ -9,7 +9,9 @@ const EXCLUDED_DIRECTORIES = new Set([
   ".git",
   ".tools",
   ".artifacts",
+  ".build",
   "bin",
+  "build",
   "obj",
   "coverage",
   "node_modules",
@@ -23,7 +25,10 @@ const TEXT_EXTENSIONS = new Set([
   ".js",
   ".json",
   ".md",
+  ".plist",
   ".ps1",
+  ".sh",
+  ".swift",
   ".vbs",
   ".yaml",
   ".yml",
@@ -33,6 +38,10 @@ const RULES = [
   {
     name: "personal-windows-path",
     pattern: /C:[\\/]Users[\\/](?!test(?:[\\/]|$)|example(?:[\\/]|$)|<username>(?:[\\/]|$))[^\\/\s"'`]+/i,
+  },
+  {
+    name: "personal-mac-path",
+    pattern: /\/Users\/(?!(?:test|example|Shared|<username>)(?:[\/\s"'`]|$))[^\/\s"'`]+/,
   },
   {
     name: "credential-literal",

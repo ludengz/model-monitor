@@ -1,0 +1,158 @@
+import AppKit
+import ModelMonitorCore
+
+/// The menu under the status item. The limits are a chooser for what the menu bar
+/// shows: click one to pin it, a second to show both side by side, a pinned one to
+/// unpin it, or Automatic for whichever is most at risk. Below them are the few
+/// settings there are.
+final class UsageMenu: NSObject, NSMenuDelegate {
+    struct Actions {
+        var togglePin: (String) -> Void = { _ in }
+        var automatic: () -> Void = {}
+        var setRemaining: (Bool) -> Void = { _ in }
+        var setNotify: (Bool) -> Void = { _ in }
+        var setLoginItem: (Bool) -> Void = { _ in }
+        var willOpen: () -> Void = {}
+    }
+
+    /// What the menu shows beyond the usage view itself.
+    struct Extras: Equatable {
+        /// Why there is no data, when the app knows (Node.js missing, for one).
+        var problem: String?
+        /// nil hides the item: outside an app bundle there is nothing to register.
+        var loginItem: Bool?
+        /// Notifications are on here but turned off for the app in System Settings.
+        var notificationsBlocked = false
+    }
+
+    let menu = NSMenu()
+    var actions = Actions()
+    private(set) var isOpen = false
+
+    private var view: MenuBarView?
+    private var extras = Extras()
+    private var layout = ""
+    private var rows: [LimitRowView] = []
+    /// The heading says how many can be chosen: nothing else in the menu would.
+    static let chooserTitle = "Show in Menu Bar (Up to Two)"
+    private let automaticItem = NSMenuItem(title: "Automatic", action: #selector(chooseAutomatic), keyEquivalent: "")
+    private let remainingItem = NSMenuItem(title: "Show Percent Left", action: #selector(toggleRemaining), keyEquivalent: "")
+    private let notifyItem = NSMenuItem(title: "Notify at Limits", action: #selector(toggleNotify), keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
+
+    override init() {
+        super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        menu.minimumWidth = LimitRowView.width
+        for item in [automaticItem, remainingItem, notifyItem, loginItem] { item.target = self }
+        if #available(macOS 14.4, *) {
+            automaticItem.subtitle = "Shows the limit most at risk"
+        } else {
+            automaticItem.title = "Automatic (Most at Risk)"
+        }
+        automaticItem.toolTip = "The menu bar shows whichever limit is most at risk: nearly used up, or ahead of its pace."
+        remainingItem.toolTip = "Count down what is left instead of counting up what is used."
+    }
+
+    /// Shows a view. False when it is the one already shown, and nothing was touched.
+    @discardableResult
+    func apply(_ view: MenuBarView, extras: Extras) -> Bool {
+        if view == self.view, extras == self.extras { return false }
+        self.view = view
+        self.extras = extras
+        // Rebuilding swaps every item, which a menu that is open shows as a jump, so
+        // the items are rebuilt only when their arrangement changes; otherwise the
+        // existing rows take the new readings in place.
+        let arrangement = ([message(for: view, extras) ?? "", extras.loginItem == nil ? "-" : "+"]
+            + view.groups.flatMap { group in group.items.map { "\(group.key)/\($0.id)" } }).joined(separator: "|")
+        if arrangement != layout {
+            layout = arrangement
+            rebuild(view, extras)
+        } else {
+            for (row, content) in zip(rows, LimitRowView.Content.rows(of: view)) { row.content = content }
+        }
+        automaticItem.state = view.pinned.isEmpty ? .on : .off
+        remainingItem.state = view.remaining ? .on : .off
+        notifyItem.state = view.notify ? .on : .off
+        notifyItem.title = view.notify && extras.notificationsBlocked ? "Notify at Limits (Off in System Settings)" : "Notify at Limits"
+        notifyItem.toolTip = "A notification when a limit is on pace to run out early, at 90%, at the limit, and when it resets. Each once per window."
+        loginItem.state = extras.loginItem == true ? .on : .off
+        return true
+    }
+
+    /// The line that stands in for missing readings.
+    private func message(for view: MenuBarView, _ extras: Extras) -> String? {
+        switch view.state {
+        case .connecting: return extras.problem ?? "Waiting for usage data…"
+        case .offline: return extras.problem ?? "Usage bridge offline. Showing the last reading."
+        case .empty: return "No usage limits reported yet."
+        case .live, .partial: return nil
+        }
+    }
+
+    private func rebuild(_ view: MenuBarView, _ extras: Extras) {
+        menu.removeAllItems()
+        rows = []
+        if let message = message(for: view, extras) {
+            let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        let contents = LimitRowView.Content.rows(of: view)
+        if !contents.isEmpty {
+            if #available(macOS 14.0, *) {
+                menu.addItem(.sectionHeader(title: Self.chooserTitle))
+            } else {
+                let header = NSMenuItem(title: Self.chooserTitle, action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                menu.addItem(header)
+            }
+            for content in contents {
+                let row = LimitRowView(content: content)
+                let item = NSMenuItem(title: "\(content.provider) \(content.item.period) \(content.item.value)", action: #selector(choose(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = content.item.id
+                item.view = row
+                item.toolTip = content.item.clock.isEmpty ? nil : "Resets \(content.item.clock)"
+                row.toolTip = item.toolTip
+                rows.append(row)
+                menu.addItem(item)
+            }
+            menu.addItem(automaticItem)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(remainingItem)
+        menu.addItem(notifyItem)
+        menu.addItem(.separator())
+        if extras.loginItem != nil { menu.addItem(loginItem) }
+        let quit = NSMenuItem(title: "Quit Model Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+    }
+
+    // MARK: Actions
+
+    @objc private func choose(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { actions.togglePin(id) }
+    }
+    @objc private func chooseAutomatic() { actions.automatic() }
+    @objc private func toggleRemaining() { actions.setRemaining(!(view?.remaining ?? false)) }
+    @objc private func toggleNotify() { actions.setNotify(!(view?.notify ?? true)) }
+    @objc private func toggleLoginItem() { actions.setLoginItem(!(extras.loginItem ?? false)) }
+
+    // MARK: NSMenuDelegate
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isOpen = true
+        actions.willOpen()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+    }
+
+    // The rows draw their own highlight, so they redraw as it moves.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in rows { row.needsDisplay = true }
+    }
+}

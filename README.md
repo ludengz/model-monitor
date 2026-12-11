@@ -2,7 +2,7 @@
 
 # Model Monitor
 
-Claude Code, Codex, Kimi and Antigravity usage limits in the Windows taskbar, with an optional card for the HYTE Y70 touch display.
+Claude Code, Codex, Kimi and Antigravity usage limits in the Windows taskbar or the macOS menu bar, with an optional card for the HYTE Y70 touch display.
 
 <img src="docs/images/panel.png" width="300" alt="The usage panel: Claude weekly at 66% with a forecast, and a list of every limit">
 
@@ -23,7 +23,21 @@ With a HYTE Y70 touch display connected, the same limits also appear on it as a 
 
 The card finds the Y70 by display identity, or else a tall secondary screen. Without either, it stays off. To move it or turn it off, right-click the tray icon and use Card display.
 
+## macOS menu bar
+
+<img src="docs/images/menubar.png" width="340" alt="The menu bar item reads 66 over a thin amber bar; below it, Claude, Fable and Codex limits, each with a bar, a reset time and a forecast">
+
+On a Mac the same limits live in the menu bar, as one item no wider than an icon: the number over a thin bar with the pace tick.
+
+- **Colour only when it matters.** Within pace, the item is drawn like every other menu bar icon. The bar turns amber when the limit is ahead of pace, and the number turns red from 90%.
+- **Click for every limit.** Each row has the bar, the reset and the forecast. Click a row to keep that limit in the menu bar. Automatic goes back to the one most at risk, and marks it with a dot.
+- **Two numbers at once.** Click a second row and both limits sit side by side, each under its name: `Claude 6`, `Fable 10`. A number turns amber when its limit is ahead of pace and red from 90%. Click a pinned row to take it out again.
+- **Settings in the same menu.** Show Percent Left, Notify at Limits, Launch at Login.
+- **Alerts** follow the same rules as on Windows. They are silent, and the permission prompt appears only when the first one is due.
+
 ## Install
+
+### Windows
 
 Requirements: Windows 11, PowerShell 7, Node.js 22.12+, and the WebView2 Runtime. Claude Code and the Codex CLI must be signed in. Kimi Code and Antigravity are optional.
 
@@ -38,6 +52,20 @@ The installer builds the app (it downloads a hash-checked .NET 10 SDK into `.too
 
 To update, pull and run `npm run monitor:install` again. To undo, run `pwsh -File restore-monitor.ps1`. It puts back the previous bridge, tasks and Nexus option, and keeps every release and backup in `%LOCALAPPDATA%\ModelMonitor`.
 
+### macOS
+
+Requirements: macOS 13 or later, Xcode (built and tested with Swift 6.4), and Node.js 22.12+. Claude Code and the Codex CLI must be signed in. Kimi Code is optional.
+
+```sh
+git clone https://github.com/ludengz/model-monitor.git
+cd model-monitor
+npm run mac:install
+```
+
+This builds `Model Monitor.app`, copies it to `/Applications` and starts it. The app starts the bridge itself and stops it when it quits, so there is no background service to manage. Turn on Launch at Login in its menu to keep it across restarts.
+
+To update, pull and run `npm run mac:install` again. To remove it, turn off Launch at Login, quit it from its menu, then delete the app and `~/Library/Application Support/ModelMonitor`.
+
 ## How it works
 
 A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages and reset times. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws.
@@ -51,9 +79,13 @@ A background Node.js process, the bridge, reads each provider and serves a sanit
 
 The panel and the card show Claude and Codex for now. Kimi and Antigravity are collected but hidden.
 
+The macOS app is native (Swift, AppKit) and has no web view. It runs the same `monitor/model.js` in JavaScriptCore, so the menu bar picks, forecasts and alerts exactly as the Windows panel does. There the bridge reads the Claude Code sign-in from the Keychain, and Antigravity is not read.
+
 ## Limitations
 
-- Windows 11 x64 only. Developed and tested on one PC, which has a HYTE Y70 Touch with Nexus 3.
+- Windows 11 x64: developed and tested on one PC, which has a HYTE Y70 Touch with Nexus 3.
+- macOS: built and run on one Apple silicon Mac. The app is signed ad hoc, so build it on the Mac that runs it. The menu is covered by tests but has had little daily use yet.
+- Keep the app in `/Applications`. From the home folder (`~/Applications`), macOS 27 cannot tell a menu bar manager such as Thaw which app the number belongs to, and the number stays hidden for as long as the manager runs. If it is missing with the app in `/Applications`, look in the manager's hidden section and in System Settings > Menu Bar > Menu Bar Controls.
 - The Claude usage endpoint and the Antigravity quota API are not documented and can change without notice.
 - When Claude reaches a limit, its probe may get a 429 and the row would go stale instead of showing 100%. Not confirmed yet.
 - The bridge and a running Kimi CLI rotate the same refresh token. If the CLI loses the race, it asks you to sign in again.
@@ -65,6 +97,8 @@ The panel and the card show Claude and Codex for now. Kimi and Antigravity are c
 npm run verify                    # syntax, tests, public-safety scan
 npm run monitor:build             # app build plus placement tests
 npm run monitor:preview -- busy   # pages with synthetic data at http://127.0.0.1:17778/monitor
+npm run mac:test                  # macOS: Swift tests for the menu bar app
+npm run mac:build                 # macOS: Model Monitor.app in macos/build
 ```
 
 Preview scenarios are `weekly`, `busy`, `calm`, `stale` and `waiting`. Design notes and provider details are in [`CLAUDE.md`](CLAUDE.md). Security reports go through [`SECURITY.md`](SECURITY.md).

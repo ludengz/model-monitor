@@ -1,0 +1,296 @@
+import AppKit
+import ModelMonitorCore
+
+/// The palette of monitor/tray.css, in its light and dark variants.
+enum Palette {
+    static let blue = dynamic(light: 0x0a7fe0, dark: 0x36a7ff)
+    static let amber = dynamic(light: 0xc27c0e, dark: 0xf5bd65)
+    static let red = dynamic(light: 0xd63b2f, dark: 0xff6b5e)
+
+    static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+    }
+
+    static func isDark(_ appearance: NSAppearance) -> Bool {
+        let match = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+        return match == .darkAqua || match == .vibrantDark
+    }
+
+    private static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { isDark($0) ? color(dark) : color(light) }
+    }
+
+    /// A dynamic colour as it looks under the given appearance.
+    static func resolve(_ color: NSColor, for appearance: NSAppearance) -> NSColor {
+        var resolved = color
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB) ?? color
+        }
+        return resolved
+    }
+}
+
+/// Draws the status item. One limit is a number over a hairline level bar with its pace
+/// mark, the menu bar counterpart of the Windows tray tile (desktop/IconArt.cs), as
+/// wide as an ordinary menu bar icon. Two pinned limits are two captioned numbers side
+/// by side, in the order the menu lists them. While usage is within its pace the image
+/// is a template, tinted by the menu bar like every system item; colour appears only
+/// for a limit that is ahead of its pace (amber) or nearly used up (red).
+enum StatusGlyph {
+    static let height: CGFloat = 18
+
+    /// One limit as it is drawn.
+    struct Meter: Equatable {
+        /// Names the number when two are shown ("Claude", "7D"). Empty for one alone.
+        var caption: String
+        var text: String
+        var fraction: CGFloat
+        var pace: CGFloat?
+        var tone: MenuBarView.Tone
+
+        init(_ meter: MenuBarView.Meter) {
+            caption = meter.caption
+            text = meter.text
+            fraction = CGFloat(meter.fraction)
+            // The pace mark moves with the clock (ten seconds of a week is a
+            // sixty-thousandth of the bar) but is drawn to the nearest half point. Kept
+            // as it is drawn, a reading whose mark has not moved compares as the same
+            // picture, and the item is not drawn again on every poll.
+            pace = meter.pace.map { (CGFloat($0) * StatusGlyph.paceSteps).rounded() / StatusGlyph.paceSteps }
+            tone = meter.tone
+        }
+
+        init(caption: String = "", text: String, fraction: CGFloat, pace: CGFloat?, tone: MenuBarView.Tone) {
+            self.caption = caption
+            self.text = text
+            self.fraction = fraction
+            self.pace = pace
+            self.tone = tone
+        }
+    }
+
+    /// The picture: its meters from left to right. None is the brand mark.
+    struct Content: Equatable {
+        var meters: [Meter]
+
+        init(_ status: MenuBarView.Status) {
+            self.init(status.meters.map(Meter.init))
+        }
+
+        init(_ meters: [Meter]) {
+            self.meters = meters
+            guard meters.count > 1 else { return }
+            // Side by side the meters are captioned numbers without a bar, so the level
+            // and the pace mark are no part of the picture, or of whether it changed.
+            for index in self.meters.indices {
+                self.meters[index].fraction = 0
+                self.meters[index].pace = nil
+            }
+        }
+    }
+
+    /// The colours of one meter: neutral is the menu bar's own ink, accent the colour
+    /// of its state, which is the same ink while the limit is within its pace.
+    private struct Ink {
+        var digits: NSColor
+        var track: NSColor
+        var accent: NSColor
+        var neutral: NSColor
+    }
+
+    // One meter, from the bottom of an 18 pt image: the tick overhangs the bar by a
+    // point on each side, and the digits sit on a baseline above it.
+    private static let barY: CGFloat = 2
+    private static let barHeight: CGFloat = 3
+    private static let baseline: CGFloat = 7.5
+    private static let minimumWidth: CGFloat = 17
+    /// Places the pace mark can take: every half point of the usual, narrowest meter.
+    private static let paceSteps = minimumWidth * 2
+    private static let fontSize: CGFloat = 12
+
+    // Two meters. Bare numbers side by side cannot be told apart, and with a caption
+    // above each and a bar below, the item was three rows of detail in 21 pt. So a pair
+    // is two rows only, a small caption over its number, as a widget labels a value,
+    // and its state shows in the colour of the number: no bar, no pace mark.
+    private static let captionSize: CGFloat = 7
+    private static let captionStrength: CGFloat = 0.8
+    private static let captionBaseline: CGFloat = 12
+    private static let pairFontSize: CGFloat = 12.5
+    private static let pairBaseline: CGFloat = 1.5
+    /// Between the two columns.
+    static let columnGap: CGFloat = 8
+
+    static func image(for content: Content, appearance: NSAppearance) -> NSImage {
+        guard !content.meters.isEmpty else { return brand() }
+        // A coloured image is not tinted by the menu bar. So once one meter carries a
+        // colour, the monochrome parts of every meter take the label colour of the menu
+        // bar's current appearance; otherwise the image is a template, drawn in black.
+        let coloured = content.meters.contains { $0.tone == .warn || $0.tone == .critical }
+        let base = coloured ? Palette.resolve(.labelColor, for: appearance) : .black
+        let pieces: [(width: CGFloat, draw: (CGFloat) -> Void)] = content.meters.map { meter in
+            let ink = ink(for: meter.tone, base: base, appearance: appearance)
+            if content.meters.count == 1 {
+                let gauge = Gauge(meter, ink: ink)
+                return (gauge.width, gauge.draw)
+            }
+            let column = Column(meter, ink: ink)
+            return (column.width, column.draw)
+        }
+        let width = pieces.reduce(columnGap * CGFloat(pieces.count - 1)) { $0 + $1.width }
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            var x: CGFloat = 0
+            for piece in pieces {
+                piece.draw(x)
+                x += piece.width + columnGap
+            }
+            return true
+        }
+        image.isTemplate = !coloured
+        return image
+    }
+
+    private static func ink(for tone: MenuBarView.Tone, base: NSColor, appearance: NSAppearance) -> Ink {
+        switch tone {
+        case .warn, .critical:
+            let accent = Palette.resolve(tone == .critical ? Palette.red : Palette.amber, for: appearance)
+            return Ink(digits: tone == .critical ? accent : base, track: base.withAlphaComponent(0.3), accent: accent, neutral: base)
+        case .calm, .stale, .none:
+            // A stale reading is the same drawing, faded.
+            let strength: CGFloat = tone == .stale ? 0.45 : 1
+            let solid = base.withAlphaComponent(base.alphaComponent * strength)
+            return Ink(digits: solid, track: base.withAlphaComponent(0.3 * strength), accent: solid, neutral: solid)
+        }
+    }
+
+    /// The mark shown before any reading: three usage meters crossed by a pace tick.
+    static func brand() -> NSImage {
+        let size = NSSize(width: 16, height: height)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let fills: [CGFloat] = [0.56, 0.38, 0.84]
+            let rowHeight: CGFloat = 2.5, gap: CGFloat = 2
+            let bottom = (size.height - (3 * rowHeight + 2 * gap)) / 2
+            let paceX = (size.width * 0.64).rounded()
+            for (row, fill) in fills.enumerated() {
+                let rect = NSRect(x: 0, y: bottom + CGFloat(row) * (rowHeight + gap), width: size.width, height: rowHeight)
+                level(in: rect, fraction: fill, paceX: paceX, track: NSColor.black.withAlphaComponent(0.3), fill: .black)
+            }
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: paceX - 0.5, y: bottom - 1.5, width: 1, height: 3 * rowHeight + 2 * gap + 3), xRadius: 0.5, yRadius: 0.5).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    /// One meter alone, measured and inked: its number over the level bar.
+    private struct Gauge {
+        let meter: Meter
+        let ink: Ink
+        let font: NSFont
+        let digits: NSAttributedString
+        let textWidth: CGFloat
+        let width: CGFloat
+
+        init(_ meter: Meter, ink: Ink) {
+            self.meter = meter
+            self.ink = ink
+            font = StatusGlyph.digitFont(for: meter.text, size: StatusGlyph.fontSize)
+            digits = NSAttributedString(string: meter.text, attributes: [.font: font, .foregroundColor: ink.digits])
+            textWidth = digits.size().width
+            width = max(StatusGlyph.minimumWidth, ceil(textWidth))
+        }
+
+        func draw(at x: CGFloat) {
+            digits.draw(at: StatusGlyph.origin(of: font, centred: textWidth, in: width, at: x, baseline: StatusGlyph.baseline))
+            let bar = NSRect(x: x, y: StatusGlyph.barY, width: width, height: StatusGlyph.barHeight)
+            let paceX = meter.pace.map { x + min(width - 1, max(1, (width * $0 * 2).rounded() / 2)) }
+            StatusGlyph.level(in: bar, fraction: meter.fraction, paceX: paceX, track: ink.track, fill: ink.accent)
+            if let paceX {
+                ink.neutral.setFill()
+                NSBezierPath(roundedRect: NSRect(x: paceX - 0.5, y: bar.minY - 1, width: 1, height: bar.height + 2), xRadius: 0.5, yRadius: 0.5).fill()
+            }
+        }
+    }
+
+    /// One of two meters side by side, measured and inked: its caption over its number.
+    /// The column is as wide as the wider of the two, so with a name for a caption it
+    /// keeps its width while the reading moves between one digit and two.
+    private struct Column {
+        let font: NSFont
+        let digits: NSAttributedString
+        let digitsWidth: CGFloat
+        let captionFont: NSFont
+        let caption: NSAttributedString
+        let captionWidth: CGFloat
+        let width: CGFloat
+
+        init(_ meter: Meter, ink: Ink) {
+            font = StatusGlyph.digitFont(for: meter.text, size: StatusGlyph.pairFontSize)
+            // The number alone carries the state: amber ahead of pace, red near the limit.
+            digits = NSAttributedString(string: meter.text, attributes: [.font: font, .foregroundColor: ink.accent])
+            digitsWidth = digits.size().width
+            captionFont = .systemFont(ofSize: StatusGlyph.captionSize, weight: .semibold)
+            let quiet = ink.neutral.withAlphaComponent(ink.neutral.alphaComponent * StatusGlyph.captionStrength)
+            caption = NSAttributedString(string: meter.caption, attributes: [.font: captionFont, .foregroundColor: quiet])
+            captionWidth = caption.size().width
+            width = ceil(max(digitsWidth, captionWidth))
+        }
+
+        func draw(at x: CGFloat) {
+            digits.draw(at: StatusGlyph.origin(of: font, centred: digitsWidth, in: width, at: x, baseline: StatusGlyph.pairBaseline))
+            caption.draw(at: StatusGlyph.origin(of: captionFont, centred: captionWidth, in: width, at: x, baseline: StatusGlyph.captionBaseline))
+        }
+    }
+
+    /// Where draw(at:) puts a line of text so that it is centred in a column, to the
+    /// half point, and stands on the baseline. draw(at:) takes the bottom-left corner
+    /// of the line, which lies one descent (a negative number) below the baseline.
+    private static func origin(of font: NSFont, centred textWidth: CGFloat, in width: CGFloat, at x: CGFloat, baseline: CGFloat) -> NSPoint {
+        NSPoint(x: x + ((width - textWidth) / 2 * 2).rounded() / 2, y: baseline + font.descender)
+    }
+
+    /// A track with its filled part. Around the pace mark both leave a small gap, so
+    /// the mark reads whether it crosses the fill or the empty track.
+    static func level(in rect: NSRect, fraction: CGFloat, paceX: CGFloat?, track: NSColor, fill: NSColor, gap: CGFloat = 1) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if let paceX {
+            // Clip to everything except a slot around the mark (even-odd: outer minus slot).
+            let clip = NSBezierPath(rect: rect.insetBy(dx: -1, dy: -1))
+            clip.append(NSBezierPath(rect: NSRect(x: paceX - 0.5 - gap, y: rect.minY - 1, width: 1 + 2 * gap, height: rect.height + 2)))
+            clip.windingRule = .evenOdd
+            clip.addClip()
+        }
+        let radius = rect.height / 2
+        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        track.setFill()
+        shape.fill()
+        guard fraction > 0 else { return }
+        // At least a visible sliver, so a small value is not mistaken for none.
+        let filled = max(rect.height * 0.6, rect.width * min(1, fraction))
+        shape.addClip()
+        fill.setFill()
+        NSBezierPath(rect: NSRect(x: rect.minX, y: rect.minY, width: filled, height: rect.height)).fill()
+    }
+
+    private static func digitFont(for text: String, size: CGFloat) -> NSFont {
+        // Three digits ("100") take the condensed width, to stay close to two.
+        text.count >= 3
+            ? .systemFont(ofSize: size, weight: .semibold, width: .condensed)
+            : .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+    }
+}
+
+/// How the item is named to assistive software, and to anything else that reads the
+/// menu bar.
+enum StatusItemAccessibility {
+    /// The name never changes. A menu bar manager identifies an item by its app and this
+    /// name: while the name carried the reading, every new percentage was a new item to
+    /// arrange again, and the item was left in the manager's hidden section.
+    static let label = "Model Monitor"
+
+    /// The reading, which is what changes.
+    static func value(_ status: MenuBarView.Status) -> String {
+        status.spoken
+    }
+}

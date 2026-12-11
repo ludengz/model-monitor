@@ -166,7 +166,9 @@ internal sealed class TrayFlyout : Form
         string? command = null;
         try { command = e.TryGetWebMessageAsString(); } catch { }
         if (command == "close") { HidePanel(); return; }
-        if (command == "menu") { HidePanel(); showMenu(); return; }
+        // The menu takes the foreground while this panel still holds it, which hides
+        // the panel (Deactivate); hiding it first would hand the foreground elsewhere.
+        if (command == "menu") { showMenu(); HidePanel(); return; }
         if (command is not null) return;
         try
         {

@@ -11,3 +11,6 @@ usage.json
 .env
 .env.*
 !.env.example
+macos/.build/
+macos/build/
+.swiftpm/

@@ -6,7 +6,7 @@ const http = require("node:http");
 const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { execFileSync, spawn, spawnSync } = require("node:child_process");
 
 const SCHEMA_VERSION = 1;
 const FIVE_HOUR_MINS = 300;
@@ -47,6 +47,7 @@ const FABLE_RETRY_MAX_MS = 2 * 60_000;
 // than this, which means the other client has stopped or is backing off.
 const SHARED_USAGE_FRESH_MS = 5 * 60_000;
 const DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001";
+const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
 const ALLOWED_RENDERER_ORIGIN = "nexus-app://y70";
 const PRESERVED_PROVIDER = Symbol("preservedProvider");
 // Marks a Claude result whose optional Fable request failed, as opposed to a
@@ -67,8 +68,11 @@ const ANTIGRAVITY_QUOTA_PATH =
   "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
 const MAX_ANTIGRAVITY_RESPONSE_CHARS = 1024 * 1024;
 
-function getAppDir(env = process.env) {
-  const localAppData = env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+function getAppDir(env = process.env, platform = process.platform, homeDir = os.homedir()) {
+  if (platform === "darwin" && !env.LOCALAPPDATA) {
+    return path.join(homeDir, "Library", "Application Support", "ModelMonitor");
+  }
+  const localAppData = env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local");
   return path.join(localAppData, "ClaudeUsageHwinfoBridge");
 }
 
@@ -266,10 +270,39 @@ function isTransientClaudeError(error) {
   );
 }
 
-function readClaudeAccessToken(credentialsPath, fetchImpl) {
-  const credentials = JSON.parse(fs.readFileSync(credentialsPath, "utf8"));
+// On macOS Claude Code keeps its login in the Keychain, not in a file. A file at
+// the credentials path (CLAUDE_CREDENTIALS_PATH, --credentials) still comes first.
+// The Keychain text is parsed here, away from callers, so that neither the failed
+// command line nor a parse error quoting the secret reaches a diagnostic.
+function readClaudeCredentials(
+  credentialsPath,
+  { platform = process.platform, existsSync = fs.existsSync, execFileSyncImpl = execFileSync } = {},
+) {
+  if (platform !== "darwin" || existsSync(credentialsPath)) {
+    return { credentials: JSON.parse(fs.readFileSync(credentialsPath, "utf8")), source: credentialsPath };
+  }
+  const source = "the macOS Keychain";
+  let text;
+  try {
+    text = execFileSyncImpl(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w"],
+      { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+  } catch {
+    throw new Error(`Claude Code credentials were not found in ${source}`);
+  }
+  try {
+    return { credentials: JSON.parse(text), source };
+  } catch {
+    throw new Error(`Claude Code credentials in ${source} are not valid JSON`);
+  }
+}
+
+function readClaudeAccessToken(credentialsPath, fetchImpl, credentialOptions) {
+  const { credentials, source } = readClaudeCredentials(credentialsPath, credentialOptions);
   const accessToken = credentials?.claudeAiOauth?.accessToken;
-  if (!accessToken) throw new Error(`Claude OAuth access token is missing from ${credentialsPath}`);
+  if (!accessToken) throw new Error(`Claude OAuth access token is missing from ${source}`);
   if (typeof fetchImpl !== "function") throw new Error("This Node.js runtime does not provide fetch");
   return accessToken;
 }
@@ -2111,6 +2144,8 @@ module.exports = {
   refreshAfterCodexFailure,
   probeProcessIdentity,
   parseArgs,
+  getAppDir,
+  readClaudeCredentials,
   refreshSnapshot,
   requestAntigravityQuota,
   resolveClaudeCredentialsPath,
