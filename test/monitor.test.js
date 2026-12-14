@@ -479,3 +479,42 @@ test("the panel records alerts before raising them, and the card glows the rows 
   assert.deepEqual(model.alertedRows(recorded, null), []);
   assert.deepEqual(model.alertedRows("not json", "[1]"), []);
 });
+
+// Codex credits: a balance, which is all the provider reports.
+const DEC_13 = new Date(2026, 11, 13).getTime();
+function withCredits(credits, status = "ok") {
+  const codex = { status, fetchedAt: new Date(DEC_13).toISOString(), weekly: { usedPercent: 20, resetsAt: DEC_13 / 1000 + 5 * 86400 } };
+  return { codex: credits === undefined ? codex : { ...codex, credits } };
+}
+
+test("a credit balance is one line under the limits, named for whose credits they are", () => {
+  const list = rows(withCredits({ balance: 66279.14 }), DEC_13);
+  assert.deepEqual(model.notes(list), ["Codex credits: 66,279 left"]);
+  // A line and no more: not a row, so nothing to pin and nothing the tray could choose.
+  assert.deepEqual(list.map(row => row.key), ["claude", "codex"]);
+  assert.deepEqual(model.metrics(list).map(m => m.id), ["codex.weekly"]);
+  assert.deepEqual(model.alertsDue(list, {}, DEC_13), []);
+});
+
+test("without credits there is no line", () => {
+  for (const credits of [undefined, null, {}, { balance: 0 }, { balance: 0.3 }, { balance: -5 }, { balance: "66279" }]) {
+    assert.deepEqual(model.notes(rows(withCredits(credits), DEC_13)), []);
+  }
+  assert.deepEqual(model.notes(rows(null, DEC_13)), []);
+  // Only a provider whose credits have a name here: another's are another kind.
+  const claude = { ...withCredits({ balance: 500 }).codex };
+  assert.deepEqual(model.notes(rows({ claude }, DEC_13)), []);
+});
+
+test("the last credit balance read stays while Codex is out of date", () => {
+  const list = rows(withCredits({ balance: 1200 }, "error"), DEC_13);
+  assert.equal(list[1].stale, true);
+  assert.deepEqual(model.notes(list), ["Codex credits: 1,200 left"]);
+});
+
+test("a pin is a limit: the id of anything else is dropped", () => {
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  store.set(model.PREFS_KEY, JSON.stringify({ pinned: "codexCredits.20261228", pinnedAlso: "codex.weekly" }));
+  assert.deepEqual([model.readPrefs(storage).pinned, model.readPrefs(storage).pinnedAlso], ["codex.weekly", null]);
+});

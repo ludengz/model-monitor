@@ -208,6 +208,49 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(usage.menu.items.compactMap { $0.view as? LimitRowView }.allSatisfy(\.content.item.stale))
     }
 
+    /// Codex with a credit balance, which is all the bridge publishes about credits.
+    private func creditsSnapshot(balance: Double? = 66_279) -> String {
+        var codex: [String: Any] = ["status": "ok", "fetchedAt": ISO8601DateFormatter().string(from: now), "weekly": window(20, elapsed: 0.5, days: 7)]
+        if let balance { codex["credits"] = ["balance": balance] }
+        let root: [String: Any] = ["schemaVersion": 1, "status": "ok", "codex": codex]
+        return String(data: try! JSONSerialization.data(withJSONObject: root), encoding: .utf8)!
+    }
+
+    func testACreditBalanceIsALineThatIsNotAChoice() {
+        let usage = UsageMenu()
+        usage.apply(view(creditsSnapshot()), extras: .init(problem: nil, loginItem: nil))
+        XCTAssertEqual(titles(usage.menu), [
+            "Show in Menu Bar (Up to Two)", "Codex 7D 20%", "Codex credits: 66,279 left", "Automatic",
+            "---", "Show Percent Left", "Notify at Limits", "---", "Quit Model Monitor",
+        ])
+        let note = usage.menu.item(at: 2)!
+        XCTAssertFalse(note.isEnabled)
+        XCTAssertNil(note.view)
+        XCTAssertNil(note.action)
+        // The limit above it is a row as it is without credits.
+        let row = usage.menu.item(at: 1)!
+        XCTAssertEqual(row.view?.frame.width, LimitRowView.width)
+        XCTAssertTrue(row.toolTip?.hasPrefix("Resets ") ?? false)
+
+        // A new balance changes the line in place: an open menu is not rebuilt for it.
+        usage.apply(view(creditsSnapshot(balance: 66_000)), extras: .init(problem: nil, loginItem: nil))
+        XCTAssertTrue(usage.menu.item(at: 1) === row)
+        XCTAssertTrue(usage.menu.item(at: 2) === note)
+        XCTAssertEqual(note.title, "Codex credits: 66,000 left")
+
+        // Without credits there is no line.
+        usage.apply(view(creditsSnapshot(balance: nil)), extras: .init(problem: nil, loginItem: nil))
+        XCTAssertEqual(Array(titles(usage.menu).prefix(3)), ["Show in Menu Bar (Up to Two)", "Codex 7D 20%", "Automatic"])
+    }
+
+    func testTheHostDrawsOnlyAFewShortNotes() {
+        var view = view(creditsSnapshot())
+        let note = view.notes[0]
+        XCTAssertEqual(note, "Codex credits: 66,279 left")
+        view.notes = [note, String(repeating: "x", count: 200), "", note, note, note]
+        XCTAssertEqual(view.validated().notes, [note, note, note])
+    }
+
     func testAPaceMarkNearAnEndLeavesAMenuRowsBarItsRoundEnds() {
         // A row's bar runs from 102 to 260 pt, between 11 and 16 pt from the top. Its
         // mark is 2 pt wide with a point clear on each side. At the very end the mark

@@ -68,6 +68,8 @@ public struct MenuBarView: Decodable, Equatable {
     public var state: State
     public var status: Status
     public var groups: [Group]
+    /// Lines under the limits that are not a choice, such as a credit balance.
+    public var notes: [String]
     /// The pinned limits that are shown, oldest first. Empty: the model chooses.
     public var pinned: [String]
     public var remaining: Bool
@@ -79,15 +81,20 @@ public struct MenuBarView: Decodable, Equatable {
     /// The longest caption the status item draws.
     public static let maximumCaption = 12
 
+    /// How many notes the menu lists, and how long one may be.
+    public static let maximumNotes = 3
+    public static let maximumNote = 80
+
     /// The host draws what the model chose, but only within what the status item can
     /// show: two meters, each up to three digits, a level between empty and full, and
-    /// a caption that is a short plain name.
+    /// a caption that is a short plain name. The menu lists a few short notes.
     public func validated() -> MenuBarView {
         var copy = self
         copy.status.meters = copy.status.meters
             .filter { (1...3).contains($0.text.count) && $0.text.allSatisfy { $0.isASCII && $0.isNumber } }
             .prefix(Self.maximumMeters)
             .map { Meter(caption: Self.caption($0.caption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone) }
+        copy.notes = Array(copy.notes.filter { !$0.isEmpty && $0.count <= Self.maximumNote }.prefix(Self.maximumNotes))
         for group in copy.groups.indices {
             for item in copy.groups[group].items.indices {
                 copy.groups[group].items[item].fraction = Self.unit(copy.groups[group].items[item].fraction)

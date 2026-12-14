@@ -153,6 +153,82 @@ test("rejects a response with no Codex bucket", () => {
   );
 });
 
+function withCredits(credits) {
+  const result = rateLimitResult();
+  result.rateLimitsByLimitId.codex.credits = credits;
+  return result;
+}
+
+test("reads the Codex credit balance, a decimal string, as a number", () => {
+  const normalized = normalizeRateLimits(
+    withCredits({ hasCredits: true, unlimited: false, balance: "66279.1421215000" }),
+  );
+
+  assert.deepEqual(normalized.credits, { balance: 66279.1421215 });
+});
+
+test("leaves out Codex credits that are unlimited, absent or not a number", () => {
+  for (const credits of [
+    { hasCredits: true, unlimited: true, balance: "0" },
+    { hasCredits: false, unlimited: false, balance: null },
+    { hasCredits: true, unlimited: false, balance: "-5" },
+    { hasCredits: true, unlimited: false, balance: "plenty" },
+    null,
+  ]) {
+    assert.equal("credits" in normalizeRateLimits(withCredits(credits)), false);
+  }
+});
+
+test("publishes the Codex credit balance and nothing else about the credits", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "credits-refresh-test-"));
+  try {
+    const options = {
+      outputPath: path.join(dir, "usage.json"),
+      logPath: path.join(dir, "bridge.log"),
+      credentialsPath: writeClaudeCredentials(dir),
+      fetchImpl: claudeFableFetch({ ok: false, status: 429 }),
+    };
+    const readRateLimits = async () => withCredits({ hasCredits: true, unlimited: false, balance: "66279.14" });
+    const snapshot = await refreshSnapshot({ readRateLimits }, options, null, true);
+
+    assert.deepEqual(snapshot.codex.credits, { balance: 66279.14 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("serves the credit balance as a plain number only", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "credits-server-test-"));
+  const outputPath = path.join(dir, "usage.json");
+  writeJsonAtomic(outputPath, {
+    schemaVersion: 1,
+    status: "ok",
+    codex: {
+      status: "ok",
+      fetchedAt: new Date().toISOString(),
+      weekly: { usedPercent: 68, resetsAt: 20 },
+      credits: { balance: 66279.14, accountId: "account-must-not-leak", grants: [{ amount: 65000, expiresAt: 1798000000 }] },
+    },
+    kimi: { status: "ok", fetchedAt: new Date().toISOString(), weekly: { usedPercent: 5, resetsAt: 20 }, credits: { balance: "plenty" } },
+  });
+
+  const server = await startSnapshotServer({ outputPath, port: 0 });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/usage.json`);
+    const text = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(text, /must-not-leak/);
+    assert.deepEqual(JSON.parse(text).codex.credits, { balance: 66279.14 });
+    assert.equal("credits" in JSON.parse(text).kimi, false);
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("preserves the last good usage values when a refresh fails", () => {
   const claude = {
     fiveHour: { usedPercent: 12, resetsAt: 100 },

@@ -67,6 +67,7 @@ const KIMI_FALLBACK_CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const ANTIGRAVITY_QUOTA_PATH =
   "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
 const MAX_ANTIGRAVITY_RESPONSE_CHARS = 1024 * 1024;
+const MAX_CREDIT_AMOUNT = 1e12;
 
 function getAppDir(env = process.env, platform = process.platform, homeDir = os.homedir()) {
   if (platform === "darwin" && !env.LOCALAPPDATA) {
@@ -206,6 +207,11 @@ function sanitizePublicSnapshot(snapshot) {
     }
     return Object.keys(result).length ? result : undefined;
   };
+  // A provider's credits are a balance and nothing else: a number of credits left.
+  const copyPublicCredits = (value) => {
+    const balance = value?.balance;
+    return Number.isFinite(balance) && balance >= 0 && balance <= MAX_CREDIT_AMOUNT ? { balance } : undefined;
+  };
   const copyProvider = (value) => {
     if (!value || typeof value !== "object") return undefined;
     const result = {};
@@ -236,6 +242,8 @@ function sanitizePublicSnapshot(snapshot) {
     if (typeof value.planType === "string" && value.planType.length <= 64) {
       result.planType = value.planType;
     }
+    const credits = copyPublicCredits(value.credits);
+    if (credits) result.credits = credits;
     return result;
   };
 
@@ -1089,6 +1097,16 @@ function copyWindow(window) {
   };
 }
 
+// Credits are spent once a limit is reached. The app-server reports the balance as
+// a decimal string and nothing about when the credits expire; unlimited credits have
+// nothing to count.
+function readCreditBalance(credits) {
+  if (!credits || credits.unlimited === true) return null;
+  const text = typeof credits.balance === "string" ? credits.balance.trim() : "";
+  const balance = text ? Number(text) : NaN;
+  return Number.isFinite(balance) && balance >= 0 && balance <= MAX_CREDIT_AMOUNT ? { balance } : null;
+}
+
 function normalizeRateLimits(result) {
   const buckets = result?.rateLimitsByLimitId;
   const codexBucket = buckets?.codex || result?.rateLimits;
@@ -1114,11 +1132,13 @@ function normalizeRateLimits(result) {
     throw new Error("Codex response has no recognized 5-hour or weekly window");
   }
 
+  const credits = readCreditBalance(codexBucket.credits);
   return {
     limitId: codexBucket.limitId || "codex",
     planType: codexBucket.planType || null,
     fiveHour,
     weekly,
+    ...(credits ? { credits } : {}),
     additionalBuckets,
   };
 }

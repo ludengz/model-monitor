@@ -35,6 +35,12 @@ On a Mac the same limits live in the menu bar, as one item no wider than an icon
 - **Settings in the same menu.** Show Percent Left, Notify at Limits, Launch at Login.
 - **Alerts** follow the same rules as on Windows. They are silent, and the permission prompt appears only when the first one is due.
 
+## Codex credits
+
+A ChatGPT plan can hold credits, which Codex spends once a limit is reached. The balance is one line under the limits, in the macOS menu and in the Windows panel: `Codex credits: 66,279 left`. It is read with the limits, every 30 seconds, and the line goes when no credits are left.
+
+Credits expire, but Codex reports only the balance, not when, so Model Monitor shows no expiry date.
+
 ## Install
 
 ### Windows
@@ -68,7 +74,7 @@ To update, pull and run `npm run mac:install` again. To remove it, turn off Laun
 
 ## How it works
 
-A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages and reset times. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws.
+A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages, reset times and the Codex credit balance. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws.
 
 | Provider | Read from | Every |
 |---|---|---|
@@ -101,7 +107,7 @@ npm run mac:test                  # macOS: Swift tests for the menu bar app
 npm run mac:build                 # macOS: Model Monitor.app in macos/build
 ```
 
-Preview scenarios are `weekly`, `busy`, `calm`, `stale` and `waiting`. Design notes and provider details are in [`CLAUDE.md`](CLAUDE.md). Security reports go through [`SECURITY.md`](SECURITY.md).
+Preview scenarios are `weekly`, `busy`, `calm`, `stale`, `credits` and `waiting`. Design notes and provider details are in [`CLAUDE.md`](CLAUDE.md). Security reports go through [`SECURITY.md`](SECURITY.md).
 
 ## License
 

@@ -290,6 +290,29 @@ test("the view survives the JSON boundary the host reads it through", () => {
   }
 });
 
+// Codex credits: a balance, which is all the provider reports.
+const DEC_13 = new Date(2026, 11, 13).getTime();
+function creditsText(credits) {
+  return snapshotText({
+    codex: {
+      status: "ok",
+      fetchedAt: new Date(DEC_13).toISOString(),
+      weekly: { usedPercent: 20, resetsAt: DEC_13 / 1000 + 5 * DAY, windowDurationMins: 7 * DAY / 60 },
+      ...(credits ? { credits } : {}),
+    },
+  });
+}
+
+test("a credit balance is a note under the limits, not a row", () => {
+  const view = menubar.view(creditsText({ balance: 66279.14 }), true, hostStore().storage, DEC_13);
+  assert.deepEqual(view.notes, ["Codex credits: 66,279 left"]);
+  assert.deepEqual(view.groups.map(group => [group.name, group.items.map(item => item.id)]), [["Codex", ["codex.weekly"]]]);
+  assert.deepEqual(menubar.view(creditsText(null), true, hostStore().storage, DEC_13).notes, []);
+  assert.deepEqual(Object.keys(JSON.parse(menubar.viewJson(creditsText({ balance: 5 }), true, hostStore().storage, DEC_13))).sort(), [
+    "groups", "notes", "notify", "pinned", "remaining", "state", "status",
+  ]);
+});
+
 test(
   "the bridge stops when the app that owns its stdin goes away",
   { skip: process.platform === "win32" },

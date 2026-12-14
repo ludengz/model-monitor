@@ -25,6 +25,11 @@
   const PREFS_KEY = "modelMonitor.prefs";
   const ALERTS_KEY = "modelMonitor.alerts";
   const DEFAULT_PREFS = { pinned: null, pinnedAlso: null, remaining: false, alerts: true };
+  // Credits are not one thing. Each provider grants, spends and counts its own in its
+  // own way, and an API balance is something else again, so they are never pooled and
+  // never just "credits": each kind is named for whose they are. An entry here gives
+  // the balance in that provider's snapshot a line in the menus (see notes).
+  const CREDITS = { codex: "Codex credits" };
 
   // Countdowns round up, so "1m" lasts until the moment itself; ages round down.
   function duration(ms, round = Math.ceil) {
@@ -69,7 +74,9 @@
       const data = snapshot?.[p.key];
       const fetchedAt = Date.parse(data?.fetchedAt || "");
       const stale = !connected || !Number.isFinite(fetchedAt) || now - fetchedAt > p.staleAfter || data?.status !== "ok";
-      const row = { ...p, stale, waiting: !data, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null, fiveHour: metric(data?.fiveHour, now, "fiveHour"), weekly: metric(data?.weekly, now, "weekly") };
+      // credits is the balance the provider reports, for those whose credits have a name.
+      const credits = CREDITS[p.key] && Number.isFinite(data?.credits?.balance) ? data.credits.balance : null;
+      const row = { ...p, stale, waiting: !data, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null, fiveHour: metric(data?.fiveHour, now, "fiveHour"), weekly: metric(data?.weekly, now, "weekly"), credits };
       // Fable is a weekly-only sub-window of Claude and appears once the bridge has
       // reported it. Its own fetchedAt ages separately because the bridge keeps the
       // last good value when only the Fable request fails.
@@ -78,6 +85,16 @@
       const fableStale = stale || !Number.isFinite(fableFetchedAt) || now - fableFetchedAt > p.staleAfter;
       return [row, { key: "fable", label: "FABLE", staleAfter: p.staleAfter, stale: fableStale, waiting: false, fetchedAt: Number.isFinite(fableFetchedAt) ? fableFetchedAt : null, fiveHour: null, weekly: metric(data.fable.weekly, now, "weekly") }];
     });
+  }
+  function count(value) {
+    return Math.round(value).toLocaleString("en-US");
+  }
+  // What the menus say in a line of their own under the limits: the credits a provider
+  // holds, which it spends once a limit is reached. A balance is all a provider
+  // reports. It does not say when credits expire, so nothing here is paced, forecast
+  // or pinned, and nothing alerts: the line is the last balance read.
+  function notes(rowList) {
+    return rowList.filter(row => Math.round(row.credits) > 0).map(row => `${CREDITS[row.key]}: ${count(row.credits)} left`);
   }
   function hasReading(row) {
     return KINDS.some(kind => row[kind] && row[kind].value !== null);
@@ -346,7 +363,7 @@
     return snapshot;
   }
   const model = {
-    rows, remaining, duration, staleAge, metrics, cells, columns, caption, pickTray, trayState, forecast, shortForecast, resetClock,
+    rows, remaining, duration, staleAge, metrics, notes, cells, columns, caption, pickTray, trayState, forecast, shortForecast, resetClock,
     shownValue, percentText, alertsDue, mergeAlerts, pruneSeen, takeAlerts, alertedRows, readPrefs, writePrefs, readJson, writeJson, loadSnapshot, PREFS_KEY, ALERTS_KEY,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = model;

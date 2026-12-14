@@ -156,7 +156,7 @@ final class UsageEngineTests: XCTestCase {
 
     func testValidationKeepsTheStatusItemDrawable() throws {
         func view(_ meters: String) throws -> MenuBarView {
-            let json = #"{"state":"live","status":{"meters":[\#(meters)],"tooltip":"","spoken":""},"groups":[],"pinned":[],"remaining":false,"notify":true}"#
+            let json = #"{"state":"live","status":{"meters":[\#(meters)],"tooltip":"","spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":false,"notify":true}"#
             return try JSONDecoder().decode(MenuBarView.self, from: Data(json.utf8)).validated()
         }
         func meter(_ text: String, fraction: Double = 0.5, pace: String = "0.5", caption: String = "") -> String {

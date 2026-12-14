@@ -143,6 +143,8 @@ function renderList(rows, list, choice, p, now) {
       nodes.push(button);
     }
   }
+  // Lines that are not a choice: a provider's credit balance.
+  for (const note of MonitorModel.notes(rows)) nodes.push(element("p", "list-hint", note));
   if (nodes.length && !choice.pinned) nodes.push(element("p", "list-hint", "Click a limit to keep it in the taskbar."));
   // Keep keyboard focus on the same limit across a rebuild.
   const focused = document.activeElement?.closest?.(".row")?.dataset.id;
@@ -161,7 +163,7 @@ function render() {
   const list = MonitorModel.metrics(rows);
   const choice = MonitorModel.pickTray(list, p.pinned);
   const signature = JSON.stringify([p, connected, Boolean(snapshot), lastSuccess?.getTime(), choice.metric?.id, choice.pinned,
-    rows.map(row => [row.key, row.stale, MonitorModel.staleAge(row, now)]), list.map(m => [m.id, m.value, m.reset, m.tone, MonitorModel.forecast(m, now), MonitorModel.resetClock(m, now), m.elapsed === null ? null : Math.round(m.elapsed * 200)])]);
+    rows.map(row => [row.key, row.stale, MonitorModel.staleAge(row, now)]), MonitorModel.notes(rows), list.map(m => [m.id, m.value, m.reset, m.tone, MonitorModel.forecast(m, now), MonitorModel.resetClock(m, now), m.elapsed === null ? null : Math.round(m.elapsed * 200)])]);
   if (signature === renderedSignature) return;
   renderedSignature = signature;
   renderHero(list, choice, p, now);

@@ -93,6 +93,8 @@
         spoken: shown.map(({ m }) => `${m.name} ${model.percentText(m, prefs)}${prefs.remaining ? "" : " used"}`).join(", ") || "Waiting for usage data",
       },
       groups,
+      // Lines under the limits that are not a choice: a provider's credit balance.
+      notes: model.notes(rows),
       pinned,
       remaining: prefs.remaining,
       notify: prefs.alerts === true,

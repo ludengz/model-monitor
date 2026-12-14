@@ -33,6 +33,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     private var extras = Extras()
     private var layout = ""
     private var rows: [LimitRowView] = []
+    /// Lines under the rows that say something and choose nothing.
+    private var noteItems: [NSMenuItem] = []
     /// The heading says how many can be chosen: nothing else in the menu would.
     static let chooserTitle = "Show in Menu Bar (Up to Two)"
     private let automaticItem = NSMenuItem(title: "Automatic", action: #selector(chooseAutomatic), keyEquivalent: "")
@@ -64,13 +66,14 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         // Rebuilding swaps every item, which a menu that is open shows as a jump, so
         // the items are rebuilt only when their arrangement changes; otherwise the
         // existing rows take the new readings in place.
-        let arrangement = ([message(for: view, extras) ?? "", extras.loginItem == nil ? "-" : "+"]
+        let arrangement = ([message(for: view, extras) ?? "", extras.loginItem == nil ? "-" : "+", "\(view.notes.count)"]
             + view.groups.flatMap { group in group.items.map { "\(group.key)/\($0.id)" } }).joined(separator: "|")
         if arrangement != layout {
             layout = arrangement
             rebuild(view, extras)
         } else {
             for (row, content) in zip(rows, LimitRowView.Content.rows(of: view)) { row.content = content }
+            for (item, note) in zip(noteItems, view.notes) { item.title = note }
         }
         automaticItem.state = view.pinned.isEmpty ? .on : .off
         remainingItem.state = view.remaining ? .on : .off
@@ -94,6 +97,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     private func rebuild(_ view: MenuBarView, _ extras: Extras) {
         menu.removeAllItems()
         rows = []
+        noteItems = []
         if let message = message(for: view, extras) {
             let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -117,6 +121,13 @@ final class UsageMenu: NSObject, NSMenuDelegate {
                 item.toolTip = content.item.clock.isEmpty ? nil : "Resets \(content.item.clock)"
                 row.toolTip = item.toolTip
                 rows.append(row)
+                menu.addItem(item)
+            }
+            // Under the rows they would otherwise be among, and disabled: not a choice.
+            for note in view.notes {
+                let item = NSMenuItem(title: note, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                noteItems.append(item)
                 menu.addItem(item)
             }
             menu.addItem(automaticItem)
