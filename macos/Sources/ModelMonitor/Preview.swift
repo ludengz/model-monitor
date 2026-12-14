@@ -79,7 +79,7 @@ enum Preview {
             .init([meter("91", 0.91, 0.6, .critical)]),
             .init([meter("100", 1, 0.9, .critical)]),
             .init([meter("30", 0.30, 0.2, .stale)]),
-            // Pinned limits are captioned bars. One alone, ahead of its pace.
+            // Pinned limits are five cells under a name. One alone, ahead of its pace.
             .init([meter("34", 0.34, 0.45, .warn, "Claude")]),
             // Two, counting down as the design draws them: within their pace (a
             // template), one ahead of its pace, one nearly used up, out of date.
@@ -87,7 +87,7 @@ enum Preview {
             .init([meter("34", 0.34, 0.45, .warn, "Claude"), meter("59", 0.59, 0.45, .calm, "Fable")]),
             .init([meter("7", 0.07, 0.38, .critical, "5H"), meter("34", 0.34, 0.45, .warn, "7D")]),
             .init([meter("34", 0.34, 0.45, .stale, "Claude"), meter("59", 0.59, 0.45, .stale, "Fable")]),
-            // And counting up: the bar grows past its pace mark.
+            // And counting up: the cells fill past the pace dot.
             .init([meter("72", 0.72, 0.6, .warn, "Claude"), meter("91", 0.91, 0.6, .critical, "Codex")]),
         ]
         let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) }

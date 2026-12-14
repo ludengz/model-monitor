@@ -142,7 +142,9 @@ final class LimitRowView: NSView {
 
     private func drawBar(_ item: MenuBarView.Item, in rect: NSRect, fade: CGFloat) {
         let fraction = CGFloat(item.fraction)
-        let paceX = item.pace.map { rect.minX + (rect.width * CGFloat($0)).rounded() }
+        // To the whole point, which keeps the 2 pt mark sharp on a display of one pixel
+        // a point.
+        let paceX = item.pace.map { StatusGlyph.markX(in: rect, pace: CGFloat($0), gap: 1.5, step: 1) }
         let track = NSColor.labelColor.withAlphaComponent(0.13)
         let tone: NSColor = item.tone == .critical ? Palette.red : item.tone == .warn ? Palette.amber : Palette.blue
         let fillEnd = rect.minX + rect.width * fraction

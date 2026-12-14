@@ -5,9 +5,9 @@ public struct MenuBarView: Decodable, Equatable {
     public enum State: String, Decodable { case live, partial, offline, connecting, empty }
     public enum Tone: String, Decodable { case calm, warn, critical, stale, none }
 
-    /// One limit as the status item draws it. A pinned limit has a caption and is a
-    /// level bar under it, without the number; the limit the menu bar chose by itself
-    /// has none and is a number over a level bar.
+    /// One limit as the status item draws it. A pinned limit has a caption and is five
+    /// cells under it, without the number; the limit the menu bar chose by itself has
+    /// none and is a number over a level bar.
     public struct Meter: Decodable, Equatable {
         /// Names a pinned limit ("Claude"), or tells two of one provider apart ("7D").
         /// Empty for the limit the menu bar chose by itself.
