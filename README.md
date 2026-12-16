@@ -25,14 +25,15 @@ The card finds the Y70 by display identity, or else a tall secondary screen. Wit
 
 ## macOS menu bar
 
-<img src="docs/images/menubar.png" width="340" alt="The menu bar item reads 66 over a thin amber bar; below it, Claude, Fable and Codex limits, each with a bar, a reset time and a forecast">
+<img src="docs/images/menubar.png" width="340" alt="The menu bar item reads 34 over a thin amber bar; below it, Claude, Fable and Codex limits, each with a bar, a reset time and a forecast">
 
 On a Mac the same limits live in the menu bar, as one item no wider than an icon: the number over a thin bar with the pace tick.
 
 - **Colour only when it matters.** Within pace, the item is drawn like every other menu bar icon. The bar turns amber when the limit is ahead of pace, and the number turns red from 90%.
-- **Click for every limit.** Each row has the bar, the reset and the forecast. Click a row to keep that limit in the menu bar, as five cells under its name. Automatic goes back to the number of the one most at risk, and marks it with a dot.
-- **Two limits at once.** Click a second row and both limits sit side by side, each five cells under its name: 20% a cell, with a dot below for the pace. The cells show what the bar in the menu shows: with Show Percent Left they drain, and cells that end before the dot are ahead of pace. They turn amber when the limit is ahead of pace; from 90% they turn red and the name is white on red. Click a pinned row to take it out again.
-- **Settings in the same menu.** Show Percent Left, Notify at Limits, Launch at Login.
+- **Click for every limit.** Each row has the bar, the reset and the forecast. Click a row to keep that limit in the menu bar, as a pill with its name in it. Automatic goes back to the number of the one most at risk, and marks it with a dot.
+- **Up to three limits at once.** Click more rows and the limits sit side by side, each a pill drawn like the system's battery: it is as full as what is left, with the name cut out of the fill, and a dot below marks where an even pace would have left it. A fill that ends before the dot is ahead of pace and turns amber; from 90% used the pill is red with a white name. Click a pinned row to take it out again.
+- **Left or used.** Show Percent Left is how it starts. Show Percent Used turns the menu bar and the menu around together: numbers, bars and pills then fill up with what is used.
+- **Settings in the same menu.** Notify at Limits and Launch at Login.
 - **Alerts** follow the same rules as on Windows. They are silent, and the permission prompt appears only when the first one is due.
 
 ## Codex credits

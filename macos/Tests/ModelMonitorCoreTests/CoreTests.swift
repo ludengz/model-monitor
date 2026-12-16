@@ -43,10 +43,13 @@ final class UsageEngineTests: XCTestCase {
         // Codex weekly is ahead of its pace, so it is the limit most at risk.
         XCTAssertEqual(view.status.meters.count, 1)
         let meter = try XCTUnwrap(view.status.meters.first)
-        XCTAssertEqual(meter.text, "30")
+        XCTAssertEqual(meter.text, "70")
         XCTAssertEqual(meter.tone, .warn)
-        XCTAssertEqual(try XCTUnwrap(meter.pace), 0.2, accuracy: 0.001)
-        XCTAssertEqual(view.status.spoken, "Codex 7D 30% used")
+        XCTAssertEqual(try XCTUnwrap(meter.pace), 0.8, accuracy: 0.001)
+        // What is left, until the other is chosen.
+        XCTAssertTrue(meter.remaining)
+        XCTAssertTrue(view.remaining)
+        XCTAssertEqual(view.status.spoken, "Codex 7D 70% left, ahead of pace")
         XCTAssertEqual(view.pinned, [])
         XCTAssertEqual(view.groups.map(\.name), ["Claude", "Codex"])
         XCTAssertEqual(view.groups[1].items.map(\.id), ["codex.fiveHour", "codex.weekly"])
@@ -60,12 +63,13 @@ final class UsageEngineTests: XCTestCase {
         let text = try snapshot(["claude": ["weekly": window(40, elapsed: 0.7, days: 7)], "codex": ["weekly": window(30, elapsed: 0.2, days: 7)]])
 
         engine.togglePin("claude.weekly")
-        engine.setRemaining(true)
+        engine.setRemaining(false)
         var view = try XCTUnwrap(engine.view(snapshot: text, connected: true, now: now))
         XCTAssertEqual(view.pinned, ["claude.weekly"])
-        XCTAssertEqual(view.status.meters.map(\.text), ["60"])
-        XCTAssertTrue(view.remaining)
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":null,"remaining":true,"alerts":true}"#)
+        XCTAssertEqual(view.status.meters.map(\.text), ["40"])
+        XCTAssertEqual(view.status.meters.map(\.remaining), [false])
+        XCTAssertFalse(view.remaining)
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":[],"remaining":false,"alerts":true}"#)
 
         // A second engine on the same store, as after a restart, reads the same choice.
         view = try XCTUnwrap(try makeEngine(store).view(snapshot: text, connected: true, now: now))
@@ -75,7 +79,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(engine.view(snapshot: text, connected: true, now: now)).pinned, [])
     }
 
-    func testTwoPinnedLimitsAreTwoMeters() throws {
+    func testEachPinnedLimitIsAMeter() throws {
         let store = MemoryStore()
         let engine = try makeEngine(store)
         let text = try snapshot([
@@ -88,30 +92,31 @@ final class UsageEngineTests: XCTestCase {
         engine.togglePin("claude.weekly")
         // Pinned in that order, shown in the menu's: Claude is listed first.
         XCTAssertEqual(try view().pinned, ["codex.weekly", "claude.weekly"])
-        XCTAssertEqual(try view().status.meters.map(\.text), ["40", "30"])
+        XCTAssertEqual(try view().status.meters.map(\.text), ["60", "70"])
         XCTAssertEqual(try view().status.meters.map(\.tone), [.calm, .warn])
         XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex"])
-        XCTAssertEqual(try view().status.spoken, "Claude 7D 40% used, Codex 7D 30% used")
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":"claude.weekly","remaining":false,"alerts":true}"#)
+        XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left; Codex 7D 70% left, ahead of pace")
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true}"#)
 
-        // The pins on screen cross the boundary as an array. Counted from Claude alone,
-        // the new pin joins it; counted from the stored two, it would replace Codex.
-        engine.togglePin("codex.fiveHour", shown: ["claude.weekly"])
+        // A third stands beside them.
+        engine.togglePin("codex.fiveHour", shown: try view().pinned)
+        XCTAssertEqual(try view().pinned, ["codex.weekly", "claude.weekly", "codex.fiveHour"])
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex 5H", "Codex 7D"])
+        // The pins on screen cross the boundary as an array. Counted from the one Codex
+        // limit, the new pin joins it; counted from the stored three, it would unpin.
+        engine.togglePin("codex.weekly", shown: ["codex.fiveHour"])
         XCTAssertNil(engine.lastError)
-        XCTAssertEqual(try view().pinned, ["claude.weekly", "codex.fiveHour"])
-        // A third replaces the one pinned longest ago.
-        engine.togglePin("codex.weekly", shown: try view().pinned)
         XCTAssertEqual(try view().pinned, ["codex.fiveHour", "codex.weekly"])
-        XCTAssertEqual(try view().status.meters.map(\.text), ["12", "30"])
+        XCTAssertEqual(try view().status.meters.map(\.text), ["88", "70"])
         // Two limits of one provider are told apart by their periods.
         XCTAssertEqual(try view().status.meters.map(\.caption), ["5H", "7D"])
 
         engine.unpinAll()
         XCTAssertEqual(try view().pinned, [])
-        XCTAssertEqual(try view().status.meters.map(\.text), ["30"])
+        XCTAssertEqual(try view().status.meters.map(\.text), ["70"])
         XCTAssertEqual(try view().status.meters.map(\.caption), [""])
 
-        // One pinned limit keeps its name, so that it is drawn as the bar it was in a pair.
+        // One pinned limit keeps its name, so that it is drawn as the pill it was in a pair.
         engine.togglePin("claude.weekly")
         XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude"])
     }
@@ -160,7 +165,7 @@ final class UsageEngineTests: XCTestCase {
             return try JSONDecoder().decode(MenuBarView.self, from: Data(json.utf8)).validated()
         }
         func meter(_ text: String, fraction: Double = 0.5, pace: String = "0.5", caption: String = "") -> String {
-            #"{"caption":"\#(caption)","text":"\#(text)","fraction":\#(fraction),"pace":\#(pace),"tone":"calm"}"#
+            #"{"caption":"\#(caption)","text":"\#(text)","fraction":\#(fraction),"pace":\#(pace),"tone":"calm","stale":false,"remaining":true}"#
         }
         // A level outside the bar is drawn at its end.
         let clamped = try view(meter("40", fraction: 7, pace: "-1")).status.meters
@@ -169,8 +174,8 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view(meter("12345")).status.meters, [])
         XCTAssertEqual(try view([meter(""), meter("4x"), meter("７")].joined(separator: ",")).status.meters, [])
         XCTAssertEqual(try view([meter("12345"), meter("8", pace: "null")].joined(separator: ",")).status.meters.map(\.text), ["8"])
-        // The item has room for two.
-        XCTAssertEqual(try view([meter("1"), meter("2"), meter("3")].joined(separator: ",")).status.meters.map(\.text), ["1", "2"])
+        // The item has room for three.
+        XCTAssertEqual(try view(["1", "2", "3", "4"].map { meter($0) }.joined(separator: ",")).status.meters.map(\.text), ["1", "2", "3"])
         // A caption is a short plain name. Anything else is left out, and the number stays.
         let captioned = try view([meter("40", caption: "Claude"), meter("53", caption: "7D")].joined(separator: ",")).status.meters
         XCTAssertEqual(captioned.map(\.caption), ["Claude", "7D"])

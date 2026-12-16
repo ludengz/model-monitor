@@ -2,8 +2,8 @@ import AppKit
 import ModelMonitorCore
 
 /// The menu under the status item. The limits are a chooser for what the menu bar
-/// shows: click one to pin it, a second to show both side by side, a pinned one to
-/// unpin it, or Automatic for whichever is most at risk. Below them are the few
+/// shows: click one to pin it, others to show up to three side by side, a pinned one
+/// to unpin it, or Automatic for whichever is most at risk. Below them are the few
 /// settings there are.
 final class UsageMenu: NSObject, NSMenuDelegate {
     struct Actions {
@@ -36,9 +36,12 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     /// Lines under the rows that say something and choose nothing.
     private var noteItems: [NSMenuItem] = []
     /// The heading says how many can be chosen: nothing else in the menu would.
-    static let chooserTitle = "Show in Menu Bar (Up to Two)"
+    static let chooserTitle = "Show in Menu Bar (Up to Three)"
     private let automaticItem = NSMenuItem(title: "Automatic", action: #selector(chooseAutomatic), keyEquivalent: "")
-    private let remainingItem = NSMenuItem(title: "Show Percent Left", action: #selector(toggleRemaining), keyEquivalent: "")
+    // A choice of two, for the menu bar and the rows alike. One item to switch on and off
+    // did not say what the menu showed while it was off.
+    private let leftItem = NSMenuItem(title: "Show Percent Left", action: #selector(showLeft), keyEquivalent: "")
+    private let usedItem = NSMenuItem(title: "Show Percent Used", action: #selector(showUsed), keyEquivalent: "")
     private let notifyItem = NSMenuItem(title: "Notify at Limits", action: #selector(toggleNotify), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
 
@@ -47,14 +50,15 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         menu.minimumWidth = LimitRowView.width
-        for item in [automaticItem, remainingItem, notifyItem, loginItem] { item.target = self }
+        for item in [automaticItem, leftItem, usedItem, notifyItem, loginItem] { item.target = self }
         if #available(macOS 14.4, *) {
             automaticItem.subtitle = "Shows the limit most at risk"
         } else {
             automaticItem.title = "Automatic (Most at Risk)"
         }
         automaticItem.toolTip = "The menu bar shows whichever limit is most at risk: nearly used up, or ahead of its pace."
-        remainingItem.toolTip = "Count down what is left instead of counting up what is used."
+        leftItem.toolTip = "The menu bar and this menu count down what is left, like a battery."
+        usedItem.toolTip = "The menu bar and this menu count up what is used."
     }
 
     /// Shows a view. False when it is the one already shown, and nothing was touched.
@@ -76,7 +80,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             for (item, note) in zip(noteItems, view.notes) { item.title = note }
         }
         automaticItem.state = view.pinned.isEmpty ? .on : .off
-        remainingItem.state = view.remaining ? .on : .off
+        leftItem.state = view.remaining ? .on : .off
+        usedItem.state = view.remaining ? .off : .on
         notifyItem.state = view.notify ? .on : .off
         notifyItem.title = view.notify && extras.notificationsBlocked ? "Notify at Limits (Off in System Settings)" : "Notify at Limits"
         notifyItem.toolTip = "A notification when a limit is on pace to run out early, at 90%, at the limit, and when it resets. Each once per window."
@@ -133,7 +138,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
             menu.addItem(automaticItem)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(remainingItem)
+        menu.addItem(leftItem)
+        menu.addItem(usedItem)
         menu.addItem(notifyItem)
         menu.addItem(.separator())
         if extras.loginItem != nil { menu.addItem(loginItem) }
@@ -147,7 +153,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         if let id = sender.representedObject as? String { actions.togglePin(id) }
     }
     @objc private func chooseAutomatic() { actions.automatic() }
-    @objc private func toggleRemaining() { actions.setRemaining(!(view?.remaining ?? false)) }
+    @objc private func showLeft() { actions.setRemaining(true) }
+    @objc private func showUsed() { actions.setRemaining(false) }
     @objc private func toggleNotify() { actions.setNotify(!(view?.notify ?? true)) }
     @objc private func toggleLoginItem() { actions.setLoginItem(!(extras.loginItem ?? false)) }
 

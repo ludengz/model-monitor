@@ -32,9 +32,9 @@ enum Preview {
             let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             // Drawn as of the moment the snapshot was taken, so a saved one stays fresh.
             let now = takenAt(text) ?? Date()
-            // As the menu bar would choose, counting down with the first limit pinned,
-            // and with the first two pinned side by side.
-            for (suffix, remaining, pins) in [("", false, 0), ("-left", true, 1), ("-pair", false, 2)] {
+            // As the menu bar would choose, with the first limit pinned, with the first
+            // three side by side, and with two of them counting what is used.
+            for (suffix, remaining, pins) in [("", true, 0), ("-one", true, 1), ("-three", true, 3), ("-used", false, 2)] {
                 let store = MemoryStore()
                 guard let engine = try? UsageEngine(modelSource: model, menuSource: menu, store: store) else { return false }
                 engine.setRemaining(remaining)
@@ -67,28 +67,32 @@ enum Preview {
 
     /// The status item in each of its states, on a strip the colour of a menu bar.
     private static func gallery(appearance: NSAppearance, background: UInt32) -> Data? {
-        func meter(_ text: String, _ fraction: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, _ caption: String = "") -> StatusGlyph.Meter {
-            .init(caption: caption, text: text, fraction: fraction, pace: pace, tone: tone)
+        func number(_ text: String, _ fraction: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false) -> StatusGlyph.Content {
+            .init([.init(text: text, fraction: fraction, pace: pace, tone: tone, stale: stale)])
+        }
+        func pill(_ name: String, _ level: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
+            .init(caption: name, text: "", fraction: level, pace: pace, tone: tone, stale: stale, remaining: remaining)
         }
         let states: [StatusGlyph.Content] = [
             .init([]),
-            .init([meter("7", 0.07, 0.3, .calm)]),
-            .init([meter("40", 0.40, 0.71, .calm)]),
-            .init([meter("53", 0.53, nil, .calm)]),
-            .init([meter("66", 0.66, 0.55, .warn)]),
-            .init([meter("91", 0.91, 0.6, .critical)]),
-            .init([meter("100", 1, 0.9, .critical)]),
-            .init([meter("30", 0.30, 0.2, .stale)]),
-            // Pinned limits are five cells under a name. One alone, ahead of its pace.
-            .init([meter("34", 0.34, 0.45, .warn, "Claude")]),
-            // Two, counting down as the design draws them: within their pace (a
-            // template), one ahead of its pace, one nearly used up, out of date.
-            .init([meter("52", 0.52, 0.45, .calm, "Claude"), meter("59", 0.59, 0.45, .calm, "Fable")]),
-            .init([meter("34", 0.34, 0.45, .warn, "Claude"), meter("59", 0.59, 0.45, .calm, "Fable")]),
-            .init([meter("7", 0.07, 0.38, .critical, "5H"), meter("34", 0.34, 0.45, .warn, "7D")]),
-            .init([meter("34", 0.34, 0.45, .stale, "Claude"), meter("59", 0.59, 0.45, .stale, "Fable")]),
-            // And counting up: the cells fill past the pace dot.
-            .init([meter("72", 0.72, 0.6, .warn, "Claude"), meter("91", 0.91, 0.6, .critical, "Codex")]),
+            number("7", 0.07, 0.3, .calm),
+            number("40", 0.40, 0.71, .calm),
+            number("53", 0.53, nil, .calm),
+            number("66", 0.66, 0.55, .warn),
+            number("91", 0.91, 0.6, .critical),
+            number("100", 1, 0.9, .critical),
+            number("30", 0.30, 0.2, .calm, stale: true),
+            // Pinned limits, in the states of the design: within their pace (a template),
+            // one ahead of it, one nearly used up, three, out of date, one alone.
+            .init([pill("Claude", 0.52, 0.45, .calm), pill("Fable", 0.59, 0.45, .calm)]),
+            .init([pill("Claude", 0.34, 0.45, .warn), pill("Fable", 0.59, 0.45, .calm)]),
+            .init([pill("5H", 0.07, 0.38, .critical), pill("7D", 0.34, 0.45, .warn)]),
+            .init([pill("Claude", 0.34, 0.45, .warn), pill("Fable", 0.59, 0.45, .calm), pill("Codex", 0.70, 0.58, .calm)]),
+            .init([pill("Claude", 0.34, 0.45, .warn, stale: true), pill("Fable", 0.59, 0.45, .calm, stale: true)]),
+            .init([pill("Claude", 0.34, 0.45, .warn)]),
+            // The same limits counted as what is used.
+            .init([pill("Claude", 0.66, 0.55, .warn, remaining: false), pill("Fable", 0.41, 0.55, .calm, remaining: false)]),
+            .init([pill("5H", 0.93, 0.62, .critical, remaining: false), pill("7D", 0.66, 0.55, .warn, remaining: false)]),
         ]
         let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) }
         let spacing: CGFloat = 16

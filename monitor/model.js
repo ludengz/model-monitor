@@ -24,7 +24,7 @@
   const TOOLTIP_LIMIT = 127;
   const PREFS_KEY = "modelMonitor.prefs";
   const ALERTS_KEY = "modelMonitor.alerts";
-  const DEFAULT_PREFS = { pinned: null, pinnedAlso: null, remaining: false, alerts: true };
+  const DEFAULT_PREFS = { pinned: null, pinnedAlso: [], remaining: false, alerts: true };
   // Credits are not one thing. Each provider grants, spends and counts its own in its
   // own way, and an API balance is something else again, so they are never pooled and
   // never just "credits": each kind is named for whose they are. An entry here gives
@@ -181,7 +181,7 @@
       : at.toLocaleDateString(locale, { month: "short", day: "numeric" });
     return `${day} ${time}`;
   }
-  function tooltip(list, shown, prefs, now) {
+  function tooltip(list, shown, prefs, now, limit) {
     if (!shown) return "Model Monitor\nWaiting for usage data";
     const lines = [];
     for (const provider of [...new Set(list.map(m => m.provider))]) {
@@ -190,18 +190,19 @@
       lines.push(`${provider}: ${items.map(m => `${m.period} ${percentText(m, prefs)}`).join(" · ")}${stale}`);
     }
     const head = `${shown.name} ${percentText(shown, prefs)}${shown.tone === "warn" || shown.tone === "critical" ? ` · ${forecast(shown, now)}` : ""}`;
-    // Keep within the shell's 127-character tooltip by dropping trailing lines.
-    const out = [head.length > TOOLTIP_LIMIT ? `${shown.name} ${percentText(shown, prefs)}` : head];
-    for (const line of lines) if ([...out, line].join("\n").length <= TOOLTIP_LIMIT) out.push(line);
+    // Keep within the host's limit by dropping trailing lines.
+    const out = [head.length > limit ? `${shown.name} ${percentText(shown, prefs)}` : head];
+    for (const line of lines) if ([...out, line].join("\n").length <= limit) out.push(line);
     return out.join("\n");
   }
-  // What the tray icon shows. The desktop host only draws it.
-  function trayState(rowList, prefs = DEFAULT_PREFS, now = Date.now()) {
+  // What the tray icon shows. The desktop host only draws it. tooltipLimit is how long
+  // a tooltip may be: the Windows shell's 127 characters, unless the host has room.
+  function trayState(rowList, prefs = DEFAULT_PREFS, now = Date.now(), tooltipLimit = TOOLTIP_LIMIT) {
     const list = metrics(rowList);
     const { metric: shown, pinned } = pickTray(list, prefs.pinned);
-    if (!shown) return { id: null, pinned: false, text: "", fraction: 0, tone: "none", tooltip: tooltip(list, null, prefs, now) };
+    if (!shown) return { id: null, pinned: false, text: "", fraction: 0, tone: "none", tooltip: tooltip(list, null, prefs, now, tooltipLimit) };
     const value = shownValue(shown, prefs);
-    return { id: shown.id, pinned, text: String(value), fraction: value / 100, tone: shown.stale ? "stale" : shown.tone, tooltip: tooltip(list, shown, prefs, now) };
+    return { id: shown.id, pinned, text: String(value), fraction: value / 100, tone: shown.stale ? "stale" : shown.tone, tooltip: tooltip(list, shown, prefs, now, tooltipLimit) };
   }
   function resetHour(resetsAt) {
     return Math.round((resetsAt || 0) / 3600000);
@@ -338,12 +339,14 @@
     return typeof id === "string" && /^[a-z]+\.(fiveHour|weekly)$/.test(id);
   }
   // pinned is the limit a tray icon shows, which has room for one number. A host
-  // with room for two (the macOS menu bar) shows pinnedAlso beside it. They never
-  // name the same limit, and pinnedAlso is set only when pinned is.
-  function readPrefs(storage) {
+  // with room for more (the macOS menu bar) shows those in pinnedAlso beside it. No
+  // limit is named twice, and pinnedAlso is empty unless pinned is set. It was one id
+  // while there were at most two pins, and is still read that way. defaults is what the
+  // host starts from: whether it counts what is left is its own choice until one is made.
+  function readPrefs(storage, defaults = DEFAULT_PREFS) {
     const stored = readJson(storage, PREFS_KEY);
-    const [pinned = null, pinnedAlso = null] = [...new Set([stored?.pinned, stored?.pinnedAlso].filter(isLimitId))];
-    return { pinned, pinnedAlso, remaining: stored?.remaining === true, alerts: alertMode(stored?.alerts) };
+    const [pinned = null, ...pinnedAlso] = new Set([stored?.pinned].concat(stored?.pinnedAlso).filter(isLimitId));
+    return { pinned, pinnedAlso, remaining: typeof stored?.remaining === "boolean" ? stored.remaining : defaults.remaining, alerts: alertMode(stored?.alerts) };
   }
   // true: a notification and a highlight on the card. "quiet": the highlight only.
   // false: neither.
@@ -351,7 +354,7 @@
     return value === false ? false : value === "quiet" ? "quiet" : true;
   }
   function writePrefs(storage, prefs) {
-    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || null, remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts) });
+    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || [], remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts) });
   }
   // Fetches the bridge snapshot for both pages. The timeout bounds a hung request
   // so it cannot freeze polling; anything unusable throws.

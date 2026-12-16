@@ -63,9 +63,9 @@ public final class UsageEngine {
         return try? JSONDecoder().decode(UsageAlert?.self, from: Data(json.utf8))
     }
 
-    /// Pins a limit beside the one already pinned, or unpins it. Pass the pins on
+    /// Pins a limit beside those already pinned, or unpins it. Pass the pins on
     /// screen (the view's `pinned`), so that one whose limit is no longer reported
-    /// does not hold one of the two places; without them the stored pins count.
+    /// does not hold one of the three places; without them the stored pins count.
     public func togglePin(_ id: String, shown: [String]? = nil) { _ = call("togglePin", [storage, id, shown ?? NSNull()]) }
     /// Back to the limit the model chooses.
     public func unpinAll() { _ = call("unpinAll", [storage]) }

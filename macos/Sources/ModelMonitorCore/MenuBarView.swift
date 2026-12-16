@@ -3,32 +3,39 @@ import Foundation
 /// What the status item and its menu draw, as macos/menubar.js describes it.
 public struct MenuBarView: Decodable, Equatable {
     public enum State: String, Decodable { case live, partial, offline, connecting, empty }
-    public enum Tone: String, Decodable { case calm, warn, critical, stale, none }
+    public enum Tone: String, Decodable { case calm, warn, critical, none }
 
-    /// One limit as the status item draws it. A pinned limit has a caption and is five
-    /// cells under it, without the number; the limit the menu bar chose by itself has
-    /// none and is a number over a level bar.
+    /// One limit as the status item draws it. A pinned limit has a caption and is a pill
+    /// with that name in it, filled to its level; the limit the menu bar chose by itself
+    /// has none and is a number over a level bar.
     public struct Meter: Decodable, Equatable {
-        /// Names a pinned limit ("Claude"), or tells two of one provider apart ("7D").
+        /// Names a pinned limit ("Claude"), or tells it from the others of its provider
+        /// ("7D", "Codex 7D").
         /// Empty for the limit the menu bar chose by itself.
         public var caption: String
         public var text: String
         public var fraction: Double
         public var pace: Double?
         public var tone: Tone
+        /// Out of date. The tone is the one the last reading had.
+        public var stale: Bool
+        /// The level is what is left. False: what is used.
+        public var remaining: Bool
 
-        public init(caption: String = "", text: String, fraction: Double, pace: Double?, tone: Tone) {
+        public init(caption: String = "", text: String, fraction: Double, pace: Double?, tone: Tone, stale: Bool = false, remaining: Bool = true) {
             self.caption = caption
             self.text = text
             self.fraction = fraction
             self.pace = pace
             self.tone = tone
+            self.stale = stale
+            self.remaining = remaining
         }
     }
 
     public struct Status: Decodable, Equatable {
-        /// Left to right: one meter, two when two limits are pinned, none before the
-        /// first reading.
+        /// Left to right: one meter, or one for each pinned limit; none before the first
+        /// reading.
         public var meters: [Meter]
         public var tooltip: String
         public var spoken: String
@@ -76,7 +83,7 @@ public struct MenuBarView: Decodable, Equatable {
     public var notify: Bool
 
     /// How many meters the status item draws side by side.
-    public static let maximumMeters = 2
+    public static let maximumMeters = 3
 
     /// The longest caption the status item draws.
     public static let maximumCaption = 12
@@ -86,14 +93,14 @@ public struct MenuBarView: Decodable, Equatable {
     public static let maximumNote = 80
 
     /// The host draws what the model chose, but only within what the status item can
-    /// show: two meters, each up to three digits, a level between empty and full, and
+    /// show: three meters, each up to three digits, a level between empty and full, and
     /// a caption that is a short plain name. The menu lists a few short notes.
     public func validated() -> MenuBarView {
         var copy = self
         copy.status.meters = copy.status.meters
             .filter { (1...3).contains($0.text.count) && $0.text.allSatisfy { $0.isASCII && $0.isNumber } }
             .prefix(Self.maximumMeters)
-            .map { Meter(caption: Self.caption($0.caption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone) }
+            .map { Meter(caption: Self.caption($0.caption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone, stale: $0.stale, remaining: $0.remaining) }
         copy.notes = Array(copy.notes.filter { !$0.isEmpty && $0.count <= Self.maximumNote }.prefix(Self.maximumNotes))
         for group in copy.groups.indices {
             for item in copy.groups[group].items.indices {

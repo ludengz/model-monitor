@@ -36,19 +36,19 @@ const WEEKLY = snapshotText({
 test("the menu bar shows what the tray model chose, with its pace mark", () => {
   const { storage } = hostStore();
   const view = menubar.view(WEEKLY, true, storage, NOW);
-  const expected = model.trayState(model.rows(JSON.parse(WEEKLY), NOW, true), model.readPrefs(storage), NOW);
+  const expected = model.trayState(model.rows(JSON.parse(WEEKLY), NOW, true), { pinned: null, remaining: true }, NOW);
 
   assert.equal(view.state, "live");
-  // One number unless two limits are pinned.
+  // One number unless limits are pinned.
   assert.equal(view.status.meters.length, 1);
   const [meter] = view.status.meters;
   assert.deepEqual([meter.text, meter.fraction, meter.tone], [expected.text, expected.fraction, expected.tone]);
   assert.equal(view.status.tooltip, expected.tooltip);
   // Codex weekly is ahead of its pace (30% used a fifth of the way in), so it is the one at risk.
-  assert.equal(meter.text, "30");
+  assert.equal(meter.text, "70");
   assert.equal(meter.tone, "warn");
-  assert.ok(Math.abs(meter.pace - 0.2) < 0.001);
-  assert.equal(view.status.spoken, "Codex 7D 30% used");
+  assert.ok(Math.abs(meter.pace - 0.8) < 0.001);
+  assert.equal(view.status.spoken, "Codex 7D 70% left, ahead of pace");
   assert.deepEqual(view.pinned, []);
   assert.deepEqual(view.groups.map(group => [group.name, group.items.map(item => item.id)]), [
     ["Claude", ["claude.weekly"]],
@@ -59,7 +59,8 @@ test("the menu bar shows what the tray model chose, with its pace mark", () => {
   assert.deepEqual(shown.map(item => [item.id, item.pinned]), [["codex.weekly", false]]);
 });
 
-// What the status item shows, one [number, tone] per meter, left to right.
+// What the status item shows, one [number, tone] per meter, left to right. The numbers
+// are what is left, until a test chooses otherwise.
 function meters(view) {
   return view.status.meters.map(meter => [meter.text, meter.tone]);
 }
@@ -73,18 +74,18 @@ test("clicking a limit pins it, and clicking it again returns to the limit most 
   assert.equal(menubar.togglePin(storage, "claude.weekly"), true);
   let view = menubar.view(WEEKLY, true, storage, NOW);
   assert.deepEqual(view.pinned, ["claude.weekly"]);
-  assert.deepEqual(meters(view), [["40", "calm"]]);
+  assert.deepEqual(meters(view), [["60", "calm"]]);
   assert.deepEqual(view.groups[0].items.map(item => [item.shown, item.pinned]), [[true, true]]);
   // The stored shape is the one the Windows panel writes, so the model reads it unchanged.
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: null, remaining: false, alerts: true });
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: true, alerts: true });
 
   menubar.togglePin(storage, "claude.weekly");
   view = menubar.view(WEEKLY, true, storage, NOW);
   assert.deepEqual(view.pinned, []);
-  assert.deepEqual(meters(view), [["30", "warn"]]);
+  assert.deepEqual(meters(view), [["70", "warn"]]);
 });
 
-test("two pinned limits show side by side, in the order the menu lists them", () => {
+test("pinned limits show side by side, in the order the menu lists them", () => {
   const { storage, data } = hostStore();
   menubar.togglePin(storage, "codex.weekly");
   menubar.togglePin(storage, "claude.weekly");
@@ -92,12 +93,14 @@ test("two pinned limits show side by side, in the order the menu lists them", ()
 
   // Codex was pinned first, but the menu lists Claude first: the menu bar reads left
   // to right as the menu reads top to bottom, whatever the order of the clicks.
-  assert.deepEqual(meters(view), [["40", "calm"], ["30", "warn"]]);
-  // Two bare numbers cannot be told apart, so each is captioned.
+  assert.deepEqual(meters(view), [["60", "calm"], ["70", "warn"]]);
+  // Two levels cannot be told apart by themselves, so each is captioned.
   assert.deepEqual(view.status.meters.map(meter => meter.caption), ["Claude", "Codex"]);
-  assert.ok(Math.abs(view.status.meters[0].pace - 0.7) < 0.001);
-  assert.ok(Math.abs(view.status.meters[1].pace - 0.2) < 0.001);
-  assert.ok(Math.abs(view.status.meters[1].fraction - 0.3) < 0.001);
+  // A pill is filled with what is left, and its pace dot is where an even pace would
+  // have left the level: 70% of Codex is left, and 80% of its window.
+  assert.ok(Math.abs(view.status.meters[0].pace - 0.3) < 0.001);
+  assert.ok(Math.abs(view.status.meters[1].pace - 0.8) < 0.001);
+  assert.ok(Math.abs(view.status.meters[1].fraction - 0.7) < 0.001);
   assert.deepEqual(view.pinned, ["codex.weekly", "claude.weekly"]);
   assert.deepEqual(marks(view), [
     ["claude.weekly", true, true],
@@ -105,21 +108,76 @@ test("two pinned limits show side by side, in the order the menu lists them", ()
     ["codex.fiveHour", false, false],
     ["codex.weekly", true, true],
   ]);
-  assert.equal(view.status.spoken, "Claude 7D 40% used, Codex 7D 30% used");
-  // Both readings lead the tooltip, then every provider once.
+  assert.equal(view.status.spoken, "Claude 7D 60% left; Codex 7D 70% left, ahead of pace");
+  // Both readings lead the tooltip, then every provider once, all in the terms of the pills.
   const lines = view.status.tooltip.split("\n");
-  assert.equal(lines[0], "Claude 7D 40%");
-  assert.match(lines[1], /^Codex 7D 30% · Runs out in /);
-  assert.deepEqual(lines.slice(2), ["Claude: 7D 40%", "Fable: 7D 53%", "Codex: 5H 12% · 7D 30%"]);
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: "claude.weekly", remaining: false, alerts: true });
-
-  menubar.setRemaining(storage, true);
-  const left = menubar.view(WEEKLY, true, storage, NOW);
-  assert.deepEqual(meters(left), [["60", "calm"], ["70", "warn"]]);
-  assert.equal(left.status.spoken, "Claude 7D 60% left, Codex 7D 70% left");
+  assert.equal(lines[0], "Claude 7D 60% left");
+  assert.match(lines[1], /^Codex 7D 70% left · Runs out in /);
+  assert.deepEqual(lines.slice(2), ["Claude: 7D 60% left", "Fable: 7D 47% left", "Codex: 5H 88% left · 7D 70% left"]);
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true });
 });
 
-test("pinned limits are captioned, two by what tells them apart", () => {
+test("one choice decides whether the menu bar and the menu count what is left or used", () => {
+  const { storage } = hostStore();
+  const read = () => {
+    const view = menubar.view(WEEKLY, true, storage, NOW);
+    const row = view.groups.flatMap(group => group.items).find(item => item.id === "codex.weekly");
+    const [meter] = view.status.meters;
+    return {
+      remaining: view.remaining,
+      meter: [meter.text, meter.fraction, Number(meter.pace.toFixed(3)), meter.remaining],
+      row: [row.value, Number(row.fraction.toFixed(3)), Number(row.pace.toFixed(3))],
+      tooltip: view.status.tooltip.split("\n").at(-1),
+      spoken: view.status.spoken,
+    };
+  };
+  const left = {
+    remaining: true, meter: ["70", 0.7, 0.8, true], row: ["70%", 0.7, 0.8],
+    tooltip: "Codex: 5H 88% left · 7D 70% left", spoken: "Codex 7D 70% left, ahead of pace",
+  };
+  const used = {
+    remaining: false, meter: ["30", 0.3, 0.2, false], row: ["30%", 0.3, 0.2],
+    tooltip: "Codex: 5H 12% · 7D 30%", spoken: "Codex 7D 30% used, ahead of pace",
+  };
+  // The number Automatic shows and the pill of a pinned limit alike.
+  assert.deepEqual(read(), left);
+  menubar.togglePin(storage, "codex.weekly");
+  assert.deepEqual(read(), left);
+  menubar.setRemaining(storage, false);
+  assert.deepEqual(read(), used);
+  menubar.togglePin(storage, "codex.weekly");
+  assert.deepEqual(read(), used);
+  menubar.setRemaining(storage, true);
+  assert.deepEqual(read(), left);
+});
+
+test("the tooltip over pinned limits lists every provider, however long it is", () => {
+  // Windows cuts a tooltip at 127 characters; the menu bar has no such limit.
+  const { storage } = hostStore();
+  const text = snapshotText({
+    claude: provider({
+      fiveHour: usageWindow(38, 0.55, 5 * HOUR), weekly: usageWindow(66, 0.55, 7 * DAY),
+      fable: { fetchedAt: new Date(NOW).toISOString(), weekly: usageWindow(41, 0.55, 7 * DAY) },
+    }),
+    codex: provider({ fiveHour: usageWindow(12, 0.5, 5 * HOUR), weekly: usageWindow(30, 0.42, 7 * DAY) }),
+  });
+  menubar.togglePin(storage, "claude.weekly");
+  const { tooltip } = menubar.view(text, true, storage, NOW).status;
+  assert.ok(tooltip.length > 127);
+  assert.deepEqual(tooltip.split("\n").slice(1), ["Claude: 5H 62% left · 7D 34% left", "Fable: 7D 59% left", "Codex: 5H 88% left · 7D 70% left"]);
+});
+
+test("a pinned limit keeps its state when its reading is out of date", () => {
+  // The pill is drawn as it was and faded, so the host needs both.
+  const { storage } = hostStore();
+  menubar.togglePin(storage, "codex.weekly");
+  menubar.togglePin(storage, "claude.weekly");
+  const states = connected => menubar.view(WEEKLY, connected, storage, NOW).status.meters.map(meter => [meter.tone, meter.stale]);
+  assert.deepEqual(states(true), [["calm", false], ["warn", false]]);
+  assert.deepEqual(states(false), [["calm", true], ["warn", true]]);
+});
+
+test("pinned limits are captioned by what tells them apart", () => {
   const captions = (...ids) => {
     const { storage } = hostStore();
     for (const id of ids) menubar.togglePin(storage, id);
@@ -127,43 +185,47 @@ test("pinned limits are captioned, two by what tells them apart", () => {
   };
   // The limit the menu bar chose by itself is a bare number: the menu marks which.
   assert.deepEqual(captions(), [""]);
-  // A pinned limit is a bar under its provider's name, alone as beside a second one.
+  // A pinned limit is a pill with its provider's name, alone as beside another.
   assert.deepEqual(captions("fable.weekly"), ["Fable"]);
   assert.deepEqual(captions("codex.fiveHour"), ["Codex"]);
   // Different providers: their names, whatever the periods.
   assert.deepEqual(captions("claude.weekly", "fable.weekly"), ["Claude", "Fable"]);
   assert.deepEqual(captions("codex.fiveHour", "claude.weekly"), ["Claude", "Codex"]);
+  assert.deepEqual(captions("codex.weekly", "claude.weekly", "fable.weekly"), ["Claude", "Fable", "Codex"]);
   // Two limits of one provider differ in their periods.
   assert.deepEqual(captions("codex.weekly", "codex.fiveHour"), ["5H", "7D"]);
+  // Beside a third of another provider a bare period would seem to belong to that one.
+  assert.deepEqual(captions("codex.weekly", "codex.fiveHour", "claude.weekly"), ["Claude", "Codex 5H", "Codex 7D"]);
 });
 
-test("the menu bar holds two pins: a third replaces the one pinned longest ago", () => {
+test("the menu bar holds three pins: a fourth replaces the one pinned longest ago", () => {
   const { storage } = hostStore();
   for (const id of ["codex.weekly", "claude.weekly", "fable.weekly"]) menubar.togglePin(storage, id);
   let view = menubar.view(WEEKLY, true, storage, NOW);
-  assert.deepEqual(view.pinned, ["claude.weekly", "fable.weekly"]);
-  assert.deepEqual(meters(view), [["40", "calm"], ["53", "calm"]]);
+  assert.deepEqual(view.pinned, ["codex.weekly", "claude.weekly", "fable.weekly"]);
+  assert.deepEqual(meters(view), [["60", "calm"], ["47", "calm"], ["70", "warn"]]);
+  menubar.togglePin(storage, "codex.fiveHour");
+  view = menubar.view(WEEKLY, true, storage, NOW);
+  assert.deepEqual(view.pinned, ["claude.weekly", "fable.weekly", "codex.fiveHour"]);
+  assert.deepEqual(meters(view), [["60", "calm"], ["47", "calm"], ["88", "calm"]]);
 
-  // Clicking a pinned limit unpins it and leaves the other.
+  // Clicking a pinned limit unpins it and leaves the others.
   menubar.togglePin(storage, "claude.weekly");
   view = menubar.view(WEEKLY, true, storage, NOW);
-  assert.deepEqual(view.pinned, ["fable.weekly"]);
-  assert.deepEqual(meters(view), [["53", "calm"]]);
-
-  menubar.togglePin(storage, "codex.fiveHour");
-  assert.deepEqual(menubar.view(WEEKLY, true, storage, NOW).pinned, ["fable.weekly", "codex.fiveHour"]);
-  // Automatic clears both.
+  assert.deepEqual(view.pinned, ["fable.weekly", "codex.fiveHour"]);
+  assert.deepEqual(meters(view), [["47", "calm"], ["88", "calm"]]);
+  // Automatic clears them all.
   assert.equal(menubar.unpinAll(storage), true);
   view = menubar.view(WEEKLY, true, storage, NOW);
   assert.deepEqual(view.pinned, []);
-  assert.deepEqual(meters(view), [["30", "warn"]]);
+  assert.deepEqual(meters(view), [["70", "warn"]]);
   assert.deepEqual(marks(view).filter(([, shown]) => shown), [["codex.weekly", true, false]]);
 });
 
 test("a pinned limit that is no longer reported holds no place", () => {
   const { storage } = hostStore();
   // Pinned while Codex reported a 5-hour window, which this snapshot lacks.
-  model.writePrefs(storage, { ...model.readPrefs(storage), pinned: "claude.weekly", pinnedAlso: "codex.fiveHour" });
+  model.writePrefs(storage, { remaining: true, pinned: "claude.weekly", pinnedAlso: ["codex.fiveHour"] });
   const weeklyOnly = snapshotText({
     claude: provider({
       weekly: usageWindow(40, 0.7, 7 * DAY),
@@ -173,28 +235,29 @@ test("a pinned limit that is no longer reported holds no place", () => {
   });
   let view = menubar.view(weeklyOnly, true, storage, NOW);
   assert.deepEqual(view.pinned, ["claude.weekly"]);
-  assert.deepEqual(meters(view), [["40", "calm"]]);
+  assert.deepEqual(meters(view), [["60", "calm"]]);
   // The choice is kept for when the limit is reported again.
   assert.deepEqual(menubar.view(WEEKLY, true, storage, NOW).pinned, ["claude.weekly", "codex.fiveHour"]);
 
-  // The host passes the pins it shows. Counted from those, a new pin joins the one on
-  // screen; counted from the stored two, it would have pushed that one out.
+  // The host passes the pins it shows. Counted from those, new pins join the one on
+  // screen; counted from the stored ones, the second would have pushed that one out.
   menubar.togglePin(storage, "fable.weekly", view.pinned);
   view = menubar.view(weeklyOnly, true, storage, NOW);
-  assert.deepEqual(view.pinned, ["claude.weekly", "fable.weekly"]);
-  assert.deepEqual(meters(view), [["40", "calm"], ["53", "calm"]]);
+  menubar.togglePin(storage, "codex.weekly", view.pinned);
+  view = menubar.view(weeklyOnly, true, storage, NOW);
+  assert.deepEqual(view.pinned, ["claude.weekly", "fable.weekly", "codex.weekly"]);
+  assert.deepEqual(meters(view), [["60", "calm"], ["47", "calm"], ["70", "warn"]]);
 
   // With neither pin reported the menu bar is back to the limit most at risk.
-  model.writePrefs(storage, { ...model.readPrefs(storage), pinned: "kimi.weekly", pinnedAlso: "codex.fiveHour" });
+  model.writePrefs(storage, { remaining: true, pinned: "kimi.weekly", pinnedAlso: ["codex.fiveHour"] });
   view = menubar.view(weeklyOnly, true, storage, NOW);
   assert.deepEqual(view.pinned, []);
-  assert.deepEqual(meters(view), [["30", "warn"]]);
+  assert.deepEqual(meters(view), [["70", "warn"]]);
 });
 
-test("in left mode the number, the bar and the pace mark all count down", () => {
+test("until one is chosen, the number, the bar and the pace mark all count down", () => {
   const { storage } = hostStore();
   menubar.togglePin(storage, "claude.weekly");
-  menubar.setRemaining(storage, true);
   const view = menubar.view(WEEKLY, true, storage, NOW);
   const item = view.groups[0].items[0];
 
@@ -230,7 +293,8 @@ test("the view tells waiting, offline, empty and partial apart", () => {
   // The bridge went away after a reading: the last values stay, marked stale.
   const offline = menubar.view(WEEKLY, false, storage, NOW);
   assert.equal(offline.state, "offline");
-  assert.deepEqual(meters(offline), [["30", "stale"]]);
+  assert.deepEqual(meters(offline), [["70", "warn"]]);
+  assert.equal(offline.status.meters[0].stale, true);
   assert.ok(offline.groups.every(group => group.stale));
 
   assert.equal(menubar.view(snapshotText({}), true, storage, NOW).state, "empty");
@@ -282,7 +346,7 @@ test("the view survives the JSON boundary the host reads it through", () => {
   const view = JSON.parse(menubar.viewJson(WEEKLY, true, storage, NOW));
   assert.deepEqual(view, JSON.parse(JSON.stringify(menubar.view(WEEKLY, true, storage, NOW))));
   assert.deepEqual(Object.keys(view.status).sort(), ["meters", "spoken", "tooltip"]);
-  assert.deepEqual(Object.keys(view.status.meters[0]).sort(), ["caption", "fraction", "pace", "text", "tone"]);
+  assert.deepEqual(Object.keys(view.status.meters[0]).sort(), ["caption", "fraction", "pace", "remaining", "stale", "text", "tone"]);
   for (const item of view.groups.flatMap(group => group.items)) {
     assert.deepEqual(Object.keys(item).sort(), [
       "clock", "forecast", "forecastTone", "fraction", "id", "pace", "period", "pinned", "reset", "shown", "spoken", "stale", "tone", "value",

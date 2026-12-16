@@ -39,9 +39,9 @@ struct Options {
     }
 }
 
-/// The app: a status item that shows one usage limit, or two pinned ones side by
-/// side, the menu under it, and the bridge that supplies the readings. Like the Windows host it decides nothing
-/// about usage; it draws what monitor/model.js chose.
+/// The app: a status item that shows one usage limit, or up to three pinned ones side
+/// by side, the menu under it, and the bridge that supplies the readings. Like the
+/// Windows host it decides nothing about usage; it draws what monitor/model.js chose.
 final class AppController: NSObject, NSApplicationDelegate {
     private static let defaultBridge = URL(string: "http://127.0.0.1:17777")!
     /// As often as the bridge takes a new reading. Each poll costs a request and a run
@@ -128,7 +128,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             togglePin: { [weak self] id in
                 guard let self else { return }
                 // Counted from the pins on screen: one whose limit is no longer
-                // reported does not hold one of the two places.
+                // reported does not hold one of the three places.
                 self.engine?.togglePin(id, shown: self.currentView()?.pinned)
                 self.redraw()
             },
@@ -246,7 +246,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             // A frame without height means the menu bar has not taken the item in.
             let frame = button.window.map { NSStringFromRect($0.frame) } ?? "none"
             let meters = view.status.meters
-            NSLog("Model Monitor: %@ text=%@ tone=%@ limits=%d item=%@", view.state.rawValue, meters.map(\.text).joined(separator: "+"), meters.map(\.tone.rawValue).joined(separator: "+"), view.groups.reduce(0) { $0 + $1.items.count }, frame)
+            NSLog("Model Monitor: %@ text=%@ tone=%@ limits=%d item=%@", view.state.rawValue, meters.map(\.text).joined(separator: "+"), meters.map { $0.stale ? "stale" : $0.tone.rawValue }.joined(separator: "+"), view.groups.reduce(0) { $0 + $1.items.count }, frame)
         }
     }
 }

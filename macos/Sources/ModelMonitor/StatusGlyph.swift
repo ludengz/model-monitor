@@ -6,9 +6,13 @@ enum Palette {
     static let blue = dynamic(light: 0x0a7fe0, dark: 0x36a7ff)
     static let amber = dynamic(light: 0xc27c0e, dark: 0xf5bd65)
     static let red = dynamic(light: 0xd63b2f, dark: 0xff6b5e)
-    /// The ground of a name set in white. It is its own background, so it is one red
-    /// under both appearances.
-    static let badge = color(0xd92d20)
+    /// The fill of a pinned limit that is ahead of its pace, and the name printed on it.
+    /// It is a block of colour as solid as the system's own, and needs a stronger amber
+    /// than a thin bar does.
+    static let pillAmber = dynamic(light: 0xc27c0e, dark: 0xff9f0a)
+    static let pillAmberName = dynamic(light: 0xffffff, dark: 0x1d1d1f)
+    /// The ground of a pinned limit that is nearly used up, under a white name.
+    static let pillRed = dynamic(light: 0xd63b2f, dark: 0xd92d20)
 
     static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
@@ -35,29 +39,34 @@ enum Palette {
 
 /// Draws the status item. The limit the menu bar chose by itself is a number over a
 /// hairline level bar with its pace mark, the menu bar counterpart of the Windows tray
-/// tile (desktop/IconArt.cs), as wide as an ordinary menu bar icon. Pinned limits, one
-/// or two, have no number: each is its name over five cells with a pace dot below, side
-/// by side in the order the menu lists them. While usage is within its pace the image
-/// is a template, tinted by the menu bar like every system item; colour appears only
-/// for a limit that is ahead of its pace (amber) or nearly used up (red).
+/// tile (desktop/IconArt.cs), as wide as an ordinary menu bar icon. Pinned limits, up
+/// to three, have no number: each is a pill with its name in it, filled with what is
+/// left (or used, when that is chosen), and a pace dot below, side by side in the order
+/// the menu lists them. While usage is within its pace the image is a template, tinted by
+/// the menu bar like every system item; colour appears only for a limit that is ahead of
+/// its pace (amber) or nearly used up (red).
 enum StatusGlyph {
     /// The number over its bar, and the brand mark: as tall as an ordinary icon.
     static let height: CGFloat = 18
     /// Pinned limits take all the height the menu bar gives an item
-    /// (NSStatusBar.system.thickness): a name, five cells and a dot in 18 pt looked small
-    /// beside the items around them.
-    static let columnHeight: CGFloat = 22
+    /// (NSStatusBar.system.thickness): a pill as tall as the battery beside it, in the
+    /// middle, with room under it for the pace dot.
+    static let pillImageHeight: CGFloat = 22
 
     /// One limit as it is drawn.
     struct Meter: Equatable {
-        /// Names the bar of a pinned limit ("Claude", "7D"). Empty for the limit the
-        /// menu bar chose by itself.
+        /// The name in the pill of a pinned limit ("Claude", "7D"). Empty for the limit
+        /// the menu bar chose by itself.
         var caption: String
         /// The number, which is drawn for a meter without a caption.
         var text: String
         var fraction: CGFloat
         var pace: CGFloat?
         var tone: MenuBarView.Tone
+        /// Out of date: the picture is faded.
+        var stale: Bool
+        /// The level is what is left. False: what is used.
+        var remaining: Bool
 
         /// paceSteps is how many places the pace mark can take on the bar this meter is
         /// drawn with.
@@ -71,14 +80,18 @@ enum StatusGlyph {
             // picture, and the item is not drawn again on every poll.
             pace = meter.pace.map { (CGFloat($0) * paceSteps).rounded() / paceSteps }
             tone = meter.tone
+            stale = meter.stale
+            remaining = meter.remaining
         }
 
-        init(caption: String = "", text: String, fraction: CGFloat, pace: CGFloat?, tone: MenuBarView.Tone) {
+        init(caption: String = "", text: String, fraction: CGFloat, pace: CGFloat?, tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) {
             self.caption = caption
             self.text = text
             self.fraction = fraction
             self.pace = pace
             self.tone = tone
+            self.stale = stale
+            self.remaining = remaining
         }
     }
 
@@ -87,10 +100,10 @@ enum StatusGlyph {
         var meters: [Meter]
 
         init(_ status: MenuBarView.Status) {
-            // The cells of a pinned limit are longer than the bar under a number, so the
-            // pace dot under them has more places to take.
+            // The dot under a pill stands at its exact place, where the mark across the
+            // bar under a number keeps to the half point.
             let captioned = Content(status.meters.map { Meter($0) }).isCaptioned
-            let steps = captioned ? StatusGlyph.columnPaceSteps : StatusGlyph.paceSteps
+            let steps = captioned ? StatusGlyph.pillPaceSteps : StatusGlyph.paceSteps
             self.init(status.meters.map { Meter($0, paceSteps: steps) })
         }
 
@@ -98,23 +111,20 @@ enum StatusGlyph {
             self.meters = meters
         }
 
-        /// Whether the meters are drawn as named cells: two always are, and so is one
-        /// that has a caption. One without is the number over its bar.
+        /// Whether the meters are drawn as named pills: several always are, and so is
+        /// one that has a caption. One without is the number over its bar.
         var isCaptioned: Bool {
             meters.count > 1 || meters.first?.caption.isEmpty == false
         }
     }
 
-    /// The colours of one meter: neutral is the menu bar's own ink, accent the colour
-    /// of its state, which is the same ink while the limit is within its pace.
+    /// The colours of a number over its bar: neutral is the menu bar's own ink, accent
+    /// the colour of its state, which is the same ink while the limit is within its pace.
     private struct Ink {
-        /// The number, or the name of a pinned limit.
         var text: NSColor
         var track: NSColor
         var accent: NSColor
         var neutral: NSColor
-        /// What the name of a pinned limit stands on, when it stands on anything.
-        var pill: NSColor?
     }
 
     // The number over its bar, from the bottom of an 18 pt image: the tick overhangs
@@ -127,65 +137,72 @@ enum StatusGlyph {
     private static let paceSteps = minimumWidth * 2
     private static let fontSize: CGFloat = 12
 
-    // Pinned limits. Bare numbers side by side cannot be told apart, and with a caption
-    // above each and a bar below, the item was three rows of detail in 21 pt. So a
-    // pinned limit has no number: a small name over its level. The level is five cells
-    // of 20% each, because five can be counted at a glance where the length of a plain
-    // bar had to be judged, and with one length for every column two levels compare
-    // by eye. The name starts where its cells start, which reads as a label on them,
-    // and is fully inked: the menu bar lies over the wallpaper, where a grey name is
-    // lost. Its capitals are 7 pt tall in the condensed face, in which "Claude" is
-    // 29.3 pt long. From the bottom of the 22 pt image: the dot, a point clear, the
-    // cells, and the name on its baseline three and a half points above them.
-    private static let captionSize: CGFloat = 10
-    private static let captionBaseline: CGFloat = 13.5
-    private static let cellCount = 5
-    private static let cellWidth: CGFloat = 6
-    /// Clear, not painted: the wallpaper shows between two cells.
-    private static let cellGap: CGFloat = 1
-    private static let cellY: CGFloat = 5
-    private static let cellHeight: CGFloat = 5
-    /// The pace is a dot under the cells, a point clear of them. A mark across the
-    /// cells would have to be cut out of them, and would be lost in a gap.
-    private static let dotSize: CGFloat = 2.5
-    private static let dotGap: CGFloat = 1
-    /// A column: five cells and the four gaps between them, 34 pt.
-    private static let column = CGFloat(cellCount) * cellWidth + CGFloat(cellCount - 1) * cellGap
-    /// Places the pace dot can take: every half point of a column.
-    private static let columnPaceSteps = column * 2
-    /// Between two columns.
-    static let columnGap: CGFloat = 8
-    // The name of a limit that is nearly used up, in white on a red pill 9 pt tall, a
-    // point above and below its capitals. The pill starts where the cells start and
-    // holds the name 3 pt inside each end, or as far inside as the column allows, and
-    // never less than a point and a half.
-    private static let pillY: CGFloat = 12.5
-    private static let pillHeight: CGFloat = 9
-    private static let pillPadding: CGFloat = 3
-    private static let pillMinimumPadding: CGFloat = 1.5
+    // Pinned limits. A small name over a thin level made two rows in 22 pt, neither with
+    // any weight beside the items around it. So a pinned limit is one shape, drawn as the
+    // system draws its battery: a solid block that is as full as its level, with the name
+    // cut out of it. From the bottom of the 22 pt image: the dot, a point clear, and
+    // the pill, with 3 pt above it and below it.
+    private static let pillY: CGFloat = 3
+    private static let pillHeight: CGFloat = 16
+    /// A rounded rectangle, not a capsule.
+    private static let pillRadius: CGFloat = 5
+    private static let outlineWidth: CGFloat = 1
+    private static let outlineStrength: CGFloat = 0.5
+    /// Between two pills.
+    private static let pillGap: CGFloat = 6
+    /// What a pill adds to its name, half at each end, and the least it may be, which is
+    /// what "5H" and "7D" take.
+    private static let pillPadding: CGFloat = 10
+    private static let minimumPillWidth: CGFloat = 30
+    /// The least that is drawn of a level above nothing, so that a little is not mistaken
+    /// for it.
+    private static let minimumFill: CGFloat = 2
+    private static let nameFont = NSFont.systemFont(ofSize: 11, weight: .bold)
+    /// The system font is spaced wider the smaller it is set. The design set the name at
+    /// 22 px for a Retina display, with the spacing of that size, and its 46 pt pill is
+    /// "Claude" as wide as that. This is the difference between the two sizes.
+    private static let nameKern: CGFloat = -0.46
+    /// Puts capitals 7.75 pt tall in the middle of the pill.
+    private static let nameBaseline: CGFloat = 7
+    private static let dotSize: CGFloat = 2
+    /// Places the pace dot can take. It stands at its exact place, but compared exactly
+    /// every poll would be a new picture. These are under a quarter of a point apart on a
+    /// 46 pt pill, half a pixel on a Retina display.
+    private static let pillPaceSteps: CGFloat = 200
 
     static func image(for content: Content, appearance: NSAppearance) -> NSImage {
-        guard !content.meters.isEmpty else { return brand() }
-        // A coloured image is not tinted by the menu bar. So once one meter carries a
-        // colour, the monochrome parts of every meter take the label colour of the menu
-        // bar's current appearance; otherwise the image is a template, drawn in black.
-        let coloured = content.meters.contains { $0.tone == .warn || $0.tone == .critical }
+        guard let first = content.meters.first else { return brand() }
+        return content.isCaptioned ? pills(content.meters, appearance: appearance) : number(first, appearance: appearance)
+    }
+
+    // Both kinds of image are templates, drawn in black and tinted by the menu bar, until
+    // a limit carries a colour. A coloured image is not tinted, so there the monochrome
+    // parts take the ink of the menu bar's current appearance.
+
+    private static func number(_ meter: Meter, appearance: NSAppearance) -> NSImage {
+        // Out of date, it is drawn in plain ink whatever its state was.
+        let tone = meter.stale ? .calm : meter.tone
+        let coloured = carriesColour(tone)
         let base = coloured ? Palette.resolve(.labelColor, for: appearance) : .black
-        let pieces: [(width: CGFloat, draw: (CGFloat) -> Void)]
-        if !content.isCaptioned {
-            let gauge = Gauge(content.meters[0], ink: ink(for: content.meters[0].tone, base: base, appearance: appearance))
-            pieces = [(gauge.width, gauge.draw)]
-        } else {
-            let columns = content.meters.map { Column($0, ink: ink(for: $0.tone, base: base, appearance: appearance)) }
-            let width = columnWidth(captionWidths: columns.map(\.captionWidth))
-            pieces = columns.map { column in (width, { column.draw(at: $0, width: width) }) }
+        let gauge = Gauge(meter, ink: ink(for: tone, base: base, appearance: appearance))
+        let image = NSImage(size: NSSize(width: gauge.width, height: height), flipped: false) { _ in
+            draw(faded: meter.stale) { gauge.draw(at: 0) }
+            return true
         }
-        let width = pieces.reduce(columnGap * CGFloat(pieces.count - 1)) { $0 + $1.width }
-        let image = NSImage(size: NSSize(width: width, height: content.isCaptioned ? columnHeight : height), flipped: false) { _ in
-            var x: CGFloat = 0
-            for (meter, piece) in zip(content.meters, pieces) {
-                draw(faded: meter.tone == .stale) { piece.draw(x) }
-                x += piece.width + columnGap
+        image.isTemplate = !coloured
+        return image
+    }
+
+    private static func pills(_ meters: [Meter], appearance: NSAppearance) -> NSImage {
+        let coloured = meters.contains { carriesColour($0.tone) }
+        let ink = Palette.color(coloured && Palette.isDark(appearance) ? 0xffffff : 0x000000)
+        let pills = meters.map { Pill($0, ink: ink, appearance: appearance) }
+        // Two levels are compared by eye, so every pill is as wide as the longest name needs.
+        let width = max(minimumPillWidth, ((pills.map(\.nameWidth).max() ?? 0) + pillPadding).rounded())
+        let size = NSSize(width: CGFloat(pills.count) * (width + pillGap) - pillGap, height: pillImageHeight)
+        let image = NSImage(size: size, flipped: false) { _ in
+            for (index, pill) in pills.enumerated() {
+                draw(faded: pill.meter.stale) { pill.draw(at: CGFloat(index) * (width + pillGap), width: width) }
             }
             return true
         }
@@ -193,13 +210,17 @@ enum StatusGlyph {
         return image
     }
 
+    private static func carriesColour(_ tone: MenuBarView.Tone) -> Bool {
+        tone == .warn || tone == .critical
+    }
+
     private static func ink(for tone: MenuBarView.Tone, base: NSColor, appearance: NSAppearance) -> Ink {
         switch tone {
         case .warn, .critical:
             let accent = Palette.resolve(tone == .critical ? Palette.red : Palette.amber, for: appearance)
-            return Ink(text: tone == .critical ? accent : base, track: base.withAlphaComponent(0.3), accent: accent, neutral: base, pill: tone == .critical ? Palette.badge : nil)
-        case .calm, .stale, .none:
-            return Ink(text: base, track: base.withAlphaComponent(0.3), accent: base, neutral: base, pill: nil)
+            return Ink(text: tone == .critical ? accent : base, track: base.withAlphaComponent(0.3), accent: accent, neutral: base)
+        case .calm, .none:
+            return Ink(text: base, track: base.withAlphaComponent(0.3), accent: base, neutral: base)
         }
     }
 
@@ -208,11 +229,17 @@ enum StatusGlyph {
     private static let staleStrength: CGFloat = 0.45
 
     private static func draw(faded: Bool, _ drawing: () -> Void) {
-        guard faded, let context = NSGraphicsContext.current?.cgContext else { return drawing() }
+        guard faded else { return drawing() }
+        layer(alpha: staleStrength) { _ in drawing() }
+    }
+
+    /// Draws by itself first, and then as one piece over what is there.
+    private static func layer(alpha: CGFloat, _ drawing: (CGContext) -> Void) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
-        context.setAlpha(staleStrength)
+        context.setAlpha(alpha)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
-        drawing()
+        drawing(context)
         context.endTransparencyLayer()
         context.restoreGState()
     }
@@ -261,96 +288,113 @@ enum StatusGlyph {
         }
     }
 
-    /// A pinned limit, measured and inked: its name over its five cells, and the pace
-    /// dot under them. The state is the colour of the filled cells, amber ahead of pace
-    /// and red near the limit. Near the limit little may be left to colour (seven
-    /// percent is two points of one cell), and red letters are lost on a warm
-    /// wallpaper, so there the name is white on a red pill.
-    private struct Column {
+    /// A pinned limit, measured and inked: a pill filled from the left to its level, the
+    /// name across it, and the pace dot under it. The pill is drawn in two parts that
+    /// meet on a whole point, the fill and the rest, each with its share of the name.
+    private struct Pill {
         let meter: Meter
-        let ink: Ink
-        let captionFont: NSFont
-        let caption: NSAttributedString
-        let captionWidth: CGFloat
+        /// The menu bar's own ink, which the outline and the pace dot keep in every state.
+        let ink: NSColor
+        let fill: NSColor
+        /// What the rest stands on. nil: clear, inside an outline.
+        let ground: NSColor?
+        /// The name on the fill. nil: cut out of it, so that the menu bar shows through.
+        let nameOnFill: NSAttributedString?
+        let name: NSAttributedString
+        let nameWidth: CGFloat
 
-        init(_ meter: Meter, ink: Ink) {
+        init(_ meter: Meter, ink: NSColor, appearance: NSAppearance) {
+            func name(in color: NSColor) -> NSAttributedString {
+                NSAttributedString(string: meter.caption, attributes: [.font: StatusGlyph.nameFont, .kern: StatusGlyph.nameKern, .foregroundColor: color])
+            }
             self.meter = meter
             self.ink = ink
-            captionFont = .systemFont(ofSize: StatusGlyph.captionSize, weight: .semibold, width: .condensed)
-            caption = NSAttributedString(string: meter.caption, attributes: [.font: captionFont, .foregroundColor: ink.pill == nil ? ink.text : .white])
-            captionWidth = caption.size().width
+            switch meter.tone {
+            case .calm, .none:
+                fill = ink
+                ground = nil
+                nameOnFill = nil
+                self.name = name(in: ink)
+            case .warn:
+                fill = Palette.resolve(Palette.pillAmber, for: appearance)
+                ground = nil
+                nameOnFill = name(in: Palette.resolve(Palette.pillAmberName, for: appearance))
+                self.name = name(in: ink)
+            case .critical:
+                // Red is the part that is used, whichever way the level counts.
+                let red = Palette.resolve(Palette.pillRed, for: appearance), white = Palette.color(0xffffff)
+                fill = meter.remaining ? white : red
+                ground = meter.remaining ? red : nil
+                // A tenth of a pill seldom reaches its name; where it does, red on white.
+                nameOnFill = name(in: meter.remaining ? red : white)
+                self.name = name(in: meter.remaining ? white : ink)
+            }
+            nameWidth = self.name.size().width
         }
 
         func draw(at x: CGFloat, width: CGFloat) {
-            var captionX = x
-            if let pill = ink.pill {
-                // The pill keeps inside its column: the first column starts at the edge
-                // of the image, which would cut off anything drawn before it. So the
-                // name moves in instead, to the half point.
-                let pillWidth = min(width, ((captionWidth + 2 * StatusGlyph.pillPadding) * 2).rounded(.up) / 2)
-                let radius = StatusGlyph.pillHeight / 2
-                pill.setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: StatusGlyph.pillY, width: pillWidth, height: StatusGlyph.pillHeight), xRadius: radius, yRadius: radius).fill()
-                captionX += ((pillWidth - captionWidth) / 2 * 2).rounded() / 2
+            let rect = NSRect(x: x, y: StatusGlyph.pillY, width: width, height: StatusGlyph.pillHeight)
+            let level = min(1, max(0, meter.fraction))
+            let filled = level > 0 ? max(StatusGlyph.minimumFill, (level * width).rounded()) : 0
+            let parts = rect.divided(atDistance: filled, from: .minXEdge)
+            // Without a line fragment the origin is the baseline itself. draw(at:) starts
+            // from the corner of the line, which it rounds, and set the name half a point high.
+            let baseline = NSRect(x: x + ((width - nameWidth) / 2).rounded(), y: StatusGlyph.nameBaseline, width: 0, height: 0)
+
+            StatusGlyph.clipped(to: parts.slice, of: rect) {
+                if let nameOnFill {
+                    fill.setFill()
+                    parts.slice.fill()
+                    nameOnFill.draw(with: baseline, options: [])
+                } else {
+                    // In a layer of its own, so that the name is erased from the fill and
+                    // never from what is behind it. NSImage sees to that when it draws itself,
+                    // but its representation does not, and the system draws the menu bar.
+                    StatusGlyph.layer(alpha: 1) { context in
+                        fill.setFill()
+                        parts.slice.fill()
+                        context.setBlendMode(.destinationOut)
+                        name.draw(with: baseline, options: [])
+                    }
+                }
             }
-            // draw(at:) takes the bottom-left corner of the line, one descent (a
-            // negative number) below the baseline.
-            caption.draw(at: NSPoint(x: captionX, y: StatusGlyph.captionBaseline + captionFont.descender))
-            let cells = NSRect(x: x, y: StatusGlyph.cellY, width: width, height: StatusGlyph.cellHeight)
-            StatusGlyph.cells(in: cells, fraction: meter.fraction, track: ink.track, fill: ink.accent)
+            StatusGlyph.clipped(to: parts.remainder, of: rect) {
+                if let ground {
+                    ground.setFill()
+                    parts.remainder.fill()
+                } else {
+                    StatusGlyph.outline(of: rect, color: ink.withAlphaComponent(StatusGlyph.outlineStrength))
+                }
+                name.draw(with: baseline, options: [])
+            }
             if let pace = meter.pace {
-                StatusGlyph.paceDot(under: cells, pace: pace, color: ink.neutral)
+                // Where an even pace would have left the level. At either end of a window
+                // the edge of the image would cut the dot, so it stops with its edge there.
+                let radius = StatusGlyph.dotSize / 2
+                let centre = x + min(width - radius, max(radius, width * pace))
+                ink.setFill()
+                NSBezierPath(ovalIn: NSRect(x: centre - radius, y: 0, width: StatusGlyph.dotSize, height: StatusGlyph.dotSize)).fill()
             }
         }
     }
 
-    /// The width every column takes. Two levels are compared by eye, so they are one
-    /// length: 34 pt, and wider only for a name that would not fit with the least room
-    /// a pill leaves around it.
-    static func columnWidth(captionWidths: [CGFloat]) -> CGFloat {
-        max(column, ceil(captionWidths.max() ?? 0) + 2 * pillMinimumPadding)
-    }
-
-    /// The level of a pinned limit: one capsule divided into five cells, filled from
-    /// the left. The cell the level ends in is filled in proportion, to the whole
-    /// point, and the first holds at least a point, so that a little is not mistaken
-    /// for nothing.
-    private static func cells(in rect: NSRect, fraction: CGFloat, track: NSColor, fill: NSColor) {
+    /// Draws within one part of a pill, whose outer corners are round.
+    private static func clipped(to part: NSRect, of pill: NSRect, _ drawing: () -> Void) {
+        guard part.width > 0 else { return }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        // Only the two outer ends are fully round.
-        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
-        let count = CGFloat(cellCount)
-        let cell = (rect.width - (count - 1) * cellGap) / count
-        let level = min(1, max(0, fraction)) * count
-        for index in 0..<cellCount {
-            // To the half point, which is a whole pixel on a Retina display: a column
-            // widened for a long name has cells that are not whole points.
-            let start = CGFloat(index) * (cell + cellGap)
-            let left = rect.minX + (start * 2).rounded() / 2
-            let width = rect.minX + ((start + cell) * 2).rounded() / 2 - left
-            var filled = min(width, (min(1, max(0, level - CGFloat(index))) * cell).rounded())
-            if index == 0, fraction > 0 { filled = max(1, filled) }
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: NSRect(x: left, y: rect.minY, width: width, height: rect.height), xRadius: 0.5, yRadius: 0.5).addClip()
-            // Side by side, not the fill over the track: the track is translucent, and
-            // under a fill that is not quite opaque it would show through.
-            fill.setFill()
-            NSRect(x: left, y: rect.minY, width: filled, height: rect.height).fill()
-            track.setFill()
-            NSRect(x: left + filled, y: rect.minY, width: width - filled, height: rect.height).fill()
-            NSGraphicsContext.restoreGraphicsState()
-        }
+        NSBezierPath(rect: part).addClip()
+        NSBezierPath(roundedRect: pill, xRadius: pillRadius, yRadius: pillRadius).addClip()
+        drawing()
     }
 
-    /// Where an even pace would put the level: a dot under the cells, centred on that
-    /// place with its edge on a half point, which is a whole pixel on a Retina display.
-    /// At either end of a window that place hangs over the end of the cells, and the
-    /// edge of the image would cut the dot, so it stops with its edge on theirs.
-    private static func paceDot(under rect: NSRect, pace: CGFloat, color: NSColor) {
-        let left = min(rect.width - dotSize, max(0, ((rect.width * pace - dotSize / 2) * 2).rounded() / 2))
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: rect.minX + left, y: rect.minY - dotGap - dotSize, width: dotSize, height: dotSize)).fill()
+    /// The edge of a pill where it is empty, all of it inside the pill.
+    private static func outline(of rect: NSRect, color: NSColor) {
+        let inset = outlineWidth / 2
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), xRadius: pillRadius - inset, yRadius: pillRadius - inset)
+        path.lineWidth = outlineWidth
+        color.setStroke()
+        path.stroke()
     }
 
     /// Where the pace mark stands on a bar, to the nearest step. The mark and the gap
