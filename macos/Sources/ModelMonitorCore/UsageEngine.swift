@@ -63,6 +63,14 @@ public final class UsageEngine {
         return try? JSONDecoder().decode(UsageAlert?.self, from: Data(json.utf8))
     }
 
+    /// The limit to fill up again on the Dynamic Island, if one has reset since the last
+    /// call. It is recorded as shown before it is returned, so call this only while it
+    /// can be shown: until then it waits, through sleep and restarts too.
+    public func takeRefill(snapshot: String, now: Date = Date()) -> Refill? {
+        guard let json = call("takeRefillJson", [snapshot, true, storage, Self.milliseconds(now)])?.toString() else { return nil }
+        return (try? JSONDecoder().decode(Refill?.self, from: Data(json.utf8)))??.validated()
+    }
+
     /// Pins a limit beside those already pinned, or unpins it. Pass the pins on
     /// screen (the view's `pinned`), so that one whose limit is no longer reported
     /// does not hold one of the three places; without them the stored pins count.
@@ -71,6 +79,7 @@ public final class UsageEngine {
     public func unpinAll() { _ = call("unpinAll", [storage]) }
     public func setRemaining(_ remaining: Bool) { _ = call("setRemaining", [storage, remaining]) }
     public func setNotify(_ notify: Bool) { _ = call("setNotify", [storage, notify]) }
+    public func setIsland(_ island: Bool) { _ = call("setIsland", [storage, island]) }
 
     /// The last script error, for diagnostics; cleared by the next successful call.
     public private(set) var lastError: String?

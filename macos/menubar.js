@@ -9,6 +9,8 @@
   const PERIOD_NAME = { "5H": "5-hour", "7D": "weekly" };
   // The status item has room for three limits side by side.
   const MAX_PINNED = 3;
+  // Percent left from which a refill is drawn as a full pill.
+  const NEARLY_FULL = 95;
   // Until the other is chosen everything here counts what is left, as the battery in the
   // same menu bar does. The Windows panel starts from what is used.
   const DEFAULTS = { remaining: true };
@@ -56,36 +58,52 @@
     };
   }
 
+  // What the menu bar shows: the pins that have a reading, oldest first, and each limit
+  // shown with its tray state, left to right as the menu lists them top to bottom,
+  // whichever was clicked first.
+  function chosen(rows, prefs, now) {
+    const list = model.metrics(rows);
+    const order = list.map(m => m.id);
+    const pinned = pins(prefs).filter(id => order.includes(id));
+    // Each is described by the tray model as if it were the only pin; with none, the
+    // model picks the limit most at risk.
+    const states = (pinned.length ? pinned : [null])
+      // The 127 characters are the Windows shell's, so here every provider is listed.
+      .map(id => model.trayState(rows, { ...prefs, pinned: id }, now, Infinity))
+      .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    // Before the first reading the one state names no limit, and nothing is shown.
+    const shown = states.map(state => ({ state, m: list.find(m => m.id === state.id) })).filter(({ m }) => m);
+    return { list, pinned, states, shown };
+  }
+
+  // The name in the pill of a pinned limit: its provider, or whatever tells it from the
+  // others shown.
+  function pillName(m, shown) {
+    const siblings = shown.filter(other => other.m.provider === m.provider).length;
+    if (siblings <= 1) return m.provider;
+    // Alone, two limits of one provider need only their periods. Beside another
+    // provider's, "Claude 5H 7D" would give Codex's periods to Claude.
+    return siblings === shown.length ? m.period : m.name;
+  }
+  // The name of a limit on the Dynamic Island: the one its pill has. A limit without a
+  // pill goes by its provider.
+  function islandName(m, { pinned, shown }) {
+    return pinned.includes(m.id) ? pillName(m, shown) : m.provider;
+  }
+
   // Everything the host draws. Reading it changes nothing.
   function view(snapshotText, connected, storage, now = Date.now(), locale) {
     const snapshot = typeof snapshotText === "string" ? parse(snapshotText) : null;
     const online = Boolean(connected && snapshot);
     const prefs = readPrefs(storage);
     const rows = model.rows(snapshot, now, online);
-    const list = model.metrics(rows);
-    const order = list.map(m => m.id);
-    // The pins that have a reading, oldest first. Each is described by the tray model
-    // as if it were the only pin; with none, the model picks the limit most at risk.
-    const pinned = pins(prefs).filter(id => order.includes(id));
-    const states = (pinned.length ? pinned : [null])
-      // The 127 characters are the Windows shell's, so here every provider is listed.
-      .map(id => model.trayState(rows, { ...prefs, pinned: id }, now, Infinity))
-      // Left to right as the menu lists them top to bottom, whichever was clicked first.
-      .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    // Before the first reading the one state names no limit, and nothing is shown.
-    const shown = states.map(state => ({ state, m: list.find(m => m.id === state.id) })).filter(({ m }) => m);
+    const choice = chosen(rows, prefs, now);
+    const { list, pinned, states, shown } = choice;
     const shownIds = shown.map(({ m }) => m.id);
-    // A pinned limit is drawn as a pill with its name in it: its provider, or whatever
-    // tells it from the others. The limit the menu bar chose by itself is a bare number,
-    // and the menu marks which one it is.
-    const caption = m => {
-      if (!pinned.length) return "";
-      const siblings = shown.filter(other => other.m.provider === m.provider).length;
-      if (siblings === 1) return m.provider;
-      // Alone, two limits of one provider need only their periods. Beside another
-      // provider's, "Claude 5H 7D" would give Codex's periods to Claude.
-      return siblings === shown.length ? m.period : m.name;
-    };
+    // The limit the menu bar chose by itself is a bare number, and the menu marks which
+    // one it is.
+    const caption = m => (pinned.length ? pillName(m, shown) : "");
+    const first = shown[0]?.m;
     // Each state's tooltip opens with its own reading, then lists every provider.
     const tooltip = [...states.map(state => state.tooltip.split("\n")[0]), ...states[0].tooltip.split("\n").slice(1)].join("\n");
     const groups = rows
@@ -114,7 +132,30 @@
       pinned,
       remaining: prefs.remaining,
       notify: prefs.alerts === true,
+      // Whether a refill is shown on the Dynamic Island, and the one to try it with: the
+      // first limit in the menu bar, up to what it has left.
+      island: prefs.island,
+      sample: first ? { name: islandName(first, choice), level: 1 - first.value / 100 } : null,
     };
+  }
+
+  // The limit to fill up on the Dynamic Island now, or null: one that has reset since the
+  // last call. Like dueAlert this records what it returns, so the host calls it only
+  // while it could show the answer; what resets meanwhile waits for the next call.
+  function takeRefill(snapshotText, connected, storage, now = Date.now()) {
+    const snapshot = typeof snapshotText === "string" ? parse(snapshotText) : null;
+    if (!connected || !snapshot) return null;
+    const prefs = readPrefs(storage);
+    const rows = model.rows(snapshot, now, true);
+    // Switched off the readings are still kept up with, so that switching it on does not
+    // bring back a reset of long ago.
+    const m = model.takeRefill(rows, storage, now);
+    if (!m || !prefs.island) return null;
+    // It fills to what the limit has left, as its pill in the menu bar does. One that is
+    // as good as full is filled to the end: the reading that shows a reset often holds
+    // the first percent of the new window.
+    const left = 100 - m.value;
+    return { name: islandName(m, chosen(rows, prefs, now)), level: left >= NEARLY_FULL ? 1 : left / 100 };
   }
 
   // The notification due now, or null. Unlike view this records what it returns, so
@@ -154,6 +195,9 @@
   function setNotify(storage, notify) {
     return change(storage, { alerts: Boolean(notify) });
   }
+  function setIsland(storage, island) {
+    return change(storage, { island: Boolean(island) });
+  }
 
   // The host passes its key-value store as two functions. A write that fails must
   // throw, because takeAlerts only hands out alerts it managed to record.
@@ -172,10 +216,11 @@
   // The host calls these with JSON strings in and out, which keeps the boundary to
   // one type.
   const api = {
-    parse, view, dueAlert, togglePin, unpinAll, setRemaining, setNotify, storageFrom,
+    parse, view, dueAlert, togglePin, unpinAll, setRemaining, setNotify, setIsland, takeRefill, storageFrom,
     accepts: text => parse(text) !== null,
     viewJson: (...args) => JSON.stringify(view(...args)),
     dueAlertJson: (...args) => JSON.stringify(dueAlert(...args)),
+    takeRefillJson: (...args) => JSON.stringify(takeRefill(...args)),
   };
   if (inNode) module.exports = api;
   else root.MenuBarModel = api;

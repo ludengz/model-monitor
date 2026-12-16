@@ -11,6 +11,8 @@ struct Options {
     var exitAfter: TimeInterval?
     /// Log each view the status item draws.
     var verbose = false
+    /// Play the refill on the Dynamic Island once the first reading is in.
+    var triesIsland = false
     /// Write preview images of the status item and the menu rows to this folder.
     var renderDirectory: String?
     /// Snapshot files for the preview images.
@@ -29,6 +31,7 @@ struct Options {
             case "--url": bridgeURL = value().flatMap(URL.init(string:))
             case "--exit-after": exitAfter = value().flatMap(TimeInterval.init)
             case "--verbose": verbose = true
+            case "--try-island": triesIsland = true
             case "--render": renderDirectory = value()
             case "--snapshot": if let path = value() { renderSnapshots.append(path) }
             case "--make-icon": iconsetDirectory = value()
@@ -50,10 +53,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// started all poll at once, without waiting for this.
     private static let pollInterval: TimeInterval = 30
 
-    private let options: Options
+    private var options: Options
     private let store: KeyValueStore
     private let usageMenu = UsageMenu()
     private let notifier: Notifier
+    private let island = IslandPanel()
     private var statusItem: NSStatusItem!
     private var engine: UsageEngine?
     private var client: SnapshotClient!
@@ -139,6 +143,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 if notify { self?.notifier.requestPermission() }
                 self?.redraw()
             },
+            setIsland: { [weak self] shown in self?.engine?.setIsland(shown); self?.redraw() },
+            tryIsland: { [weak self] in self?.tryIsland() },
             setLoginItem: { [weak self] enabled in
                 LoginItem.set(enabled)
                 self?.loginItem = LoginItem.isEnabled
@@ -162,6 +168,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(returned), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(returned), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
 
         redraw()
         poll()
@@ -172,6 +180,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        island.stop()
         supervisor?.stop()
     }
 
@@ -179,6 +188,27 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Readings from before sleep are old, and the network may take a moment.
         quickPolls = 15
         poll()
+    }
+
+    /// Somebody is back at the screen. A limit that reset while it was dark or locked is
+    /// filled up now and not at the next poll, once the lock screen is out of the way.
+    @objc private func returned() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.poll() }
+    }
+
+    /// Fills up a limit on the Dynamic Island that has reset. While nobody could see it
+    /// the model is not asked, and it waits.
+    private func showRefill(in text: String) {
+        guard island.isReady, let refill = engine?.takeRefill(snapshot: text) else { return }
+        island.play(refill, announces: true)
+        if options.verbose { NSLog("Model Monitor: refill %@ to %.2f", refill.name, refill.level) }
+    }
+
+    /// Fills the first limit in the menu bar up to where it is. One that is playing is
+    /// left to finish.
+    private func tryIsland() {
+        guard !island.isPlaying, let sample = currentView()?.sample else { return }
+        island.play(sample, announces: false)
     }
 
     private func poll() {
@@ -193,6 +223,13 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.supervisor?.ensureRunning()
             }
             self.redraw()
+            if self.connected, let text {
+                self.showRefill(in: text)
+                if self.options.triesIsland {
+                    self.options.triesIsland = false
+                    self.tryIsland()
+                }
+            }
             if let alert = self.engine?.dueAlert(snapshot: self.snapshot, connected: self.connected) {
                 self.notifier.post(alert)
             }
@@ -240,7 +277,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         usageMenu.apply(view, extras: UsageMenu.Extras(
             problem: problem,
             loginItem: loginItem,
-            notificationsBlocked: notifier.isBlocked
+            notificationsBlocked: notifier.isBlocked,
+            hasIsland: IslandPlace.current() != nil
         ))
         if options.verbose {
             // A frame without height means the menu bar has not taken the item in.

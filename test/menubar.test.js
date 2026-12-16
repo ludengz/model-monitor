@@ -77,7 +77,7 @@ test("clicking a limit pins it, and clicking it again returns to the limit most 
   assert.deepEqual(meters(view), [["60", "calm"]]);
   assert.deepEqual(view.groups[0].items.map(item => [item.shown, item.pinned]), [[true, true]]);
   // The stored shape is the one the Windows panel writes, so the model reads it unchanged.
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: true, alerts: true });
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: true, alerts: true, island: true });
 
   menubar.togglePin(storage, "claude.weekly");
   view = menubar.view(WEEKLY, true, storage, NOW);
@@ -114,7 +114,7 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
   assert.equal(lines[0], "Claude 7D 60% left");
   assert.match(lines[1], /^Codex 7D 70% left · Runs out in /);
   assert.deepEqual(lines.slice(2), ["Claude: 7D 60% left", "Fable: 7D 47% left", "Codex: 5H 88% left · 7D 70% left"]);
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true });
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true, island: true });
 });
 
 test("one choice decides whether the menu bar and the menu count what is left or used", () => {
@@ -354,6 +354,196 @@ test("the view survives the JSON boundary the host reads it through", () => {
   }
 });
 
+// The Dynamic Island refill. A host takes the one that is due whenever it could show it,
+// so leaving a reading out is what a locked screen or a Mac that is off does.
+const MINUTE = 60;
+// A window by the minutes until it resets, as of NOW; a negative number is a reset that
+// has passed.
+function resetting(usedPercent, minutes, spanSeconds = 5 * HOUR) {
+  return { usedPercent, resetsAt: NOW / 1000 + minutes * MINUTE, windowDurationMins: spanSeconds / 60 };
+}
+const weekly = (usedPercent, days) => resetting(usedPercent, days * DAY / MINUTE, 7 * DAY);
+// Takes each reading in turn, ten minutes apart and the last of them at NOW, and returns
+// what the last one gave.
+function refill(readings, storage = hostStore().storage) {
+  let due = null;
+  readings.forEach((providers, index) => {
+    const ago = (readings.length - 1 - index) * 600000;
+    const text = snapshotText(Object.fromEntries(Object.entries(providers).map(([key, data]) => [key, { ...data, fetchedAt: new Date(Date.parse(data.fetchedAt) - ago).toISOString() }])));
+    due = menubar.takeRefill(text, true, storage, NOW - ago);
+  });
+  return due;
+}
+
+test("a limit that resets is filled up on the island, however much of it was used", () => {
+  for (const used of [100, 90, 42, 5, 1]) {
+    assert.deepEqual(refill([{ claude: provider({ weekly: weekly(used, -0.001) }) }, { claude: provider({ weekly: weekly(0, 6.999) }) }]), { name: "Claude", level: 1 }, `${used}% used`);
+  }
+  // Nothing was used: there is nothing to fill.
+  assert.equal(refill([{ claude: provider({ weekly: weekly(0, -0.001) }) }, { claude: provider({ weekly: weekly(0, 6.999) }) }]), null);
+  // The same window, read again, its reset time a second off or its use corrected down.
+  assert.equal(refill([{ claude: provider({ weekly: weekly(42, 2) }) }, { claude: provider({ weekly: weekly(43, 2.00001) }) }]), null);
+  assert.equal(refill([{ claude: provider({ weekly: weekly(42, 2) }) }, { claude: provider({ weekly: weekly(30, 2) }) }]), null);
+  // The first reading ever has nothing before it.
+  assert.equal(refill([{ claude: provider({ weekly: weekly(0, 6.999) }) }]), null);
+});
+
+test("a refill is shown once", () => {
+  const { storage } = hostStore();
+  const before = { claude: provider({ weekly: weekly(42, -0.001) }) };
+  const after = { claude: provider({ weekly: weekly(0, 6.999) }) };
+  assert.notEqual(refill([before, after], storage), null);
+  assert.equal(refill([after], storage), null);
+  // A provider that answers from a cache can go back to the old window and forward again.
+  assert.equal(refill([before], storage), null);
+  assert.equal(refill([after], storage), null);
+});
+
+test("a reset nobody could see is shown when somebody is back", () => {
+  // Two days between the readings: asleep, locked, or the app was not running. What is
+  // kept is in storage, so a new start of the app finds it.
+  const { storage } = hostStore();
+  menubar.takeRefill(snapshotText({ claude: { status: "ok", fetchedAt: new Date(NOW - 2 * DAY * 1000).toISOString(), weekly: weekly(42, -1) } }), true, storage, NOW - 2 * DAY * 1000);
+  // The first answer after waking can still be the one from before, which is too old to count.
+  const old = snapshotText({ claude: { status: "ok", fetchedAt: new Date(NOW - 2 * DAY * 1000).toISOString(), weekly: weekly(42, -1) } });
+  assert.equal(menubar.takeRefill(old, true, storage, NOW), null);
+  assert.equal(menubar.takeRefill(null, false, storage, NOW), null);
+  // By now some of the new window is used, and it fills to what the menu bar shows.
+  const now = { claude: provider({ weekly: weekly(30, 6) }) };
+  assert.deepEqual(refill([now], storage), { name: "Claude", level: 0.7 });
+  assert.equal(refill([now], storage), null);
+  // More may be used by then than before it reset. It has reset all the same.
+  assert.deepEqual(refill([{ claude: provider({ weekly: weekly(10, -1) }) }, { claude: provider({ weekly: weekly(60, 6) }) }]), { name: "Claude", level: 0.4 });
+});
+
+test("a limit that is as good as full is filled to the end", () => {
+  // The reading that shows the reset often holds the first percent of the new window.
+  const level = used => refill([{ claude: provider({ weekly: weekly(42, -0.01) }) }, { claude: provider({ weekly: weekly(used, 6.99) }) }]).level;
+  assert.deepEqual([level(1), level(5), level(6)], [1, 1, 0.94]);
+});
+
+test("a limit can reset early, or stop being reported once it has reset", () => {
+  // Reset by the provider ahead of time: the new window ends days later and less is used.
+  assert.equal(refill([{ codex: provider({ weekly: weekly(37, 2) }) }, { codex: provider({ weekly: weekly(0, 7) }) }])?.name, "Codex");
+  // A window that moved before its time without less being used has not reset.
+  assert.equal(refill([{ codex: provider({ weekly: weekly(37, 2) }) }, { codex: provider({ weekly: weekly(37, 4) }) }]), null);
+  // Back at nothing used, whatever the reset time says: the same as before, or none.
+  const untimed = used => ({ codex: provider({ weekly: { usedPercent: used, resetsAt: null, windowDurationMins: 7 * DAY / MINUTE } }) });
+  assert.equal(refill([{ codex: provider({ weekly: weekly(37, 2) }) }, { codex: provider({ weekly: weekly(0, 2) }) }])?.name, "Codex");
+  assert.equal(refill([untimed(37), untimed(0)])?.name, "Codex");
+  assert.equal(refill([untimed(37), untimed(12)]), null);
+  // A percent or two that go are a correction.
+  assert.equal(refill([untimed(2), untimed(0)]), null);
+  // No window until it is used again, or one without a reset time.
+  const other = { weekly: weekly(20, 3) };
+  const used = minutes => ({ claude: provider({ ...other, fiveHour: resetting(50, minutes) }) });
+  assert.deepEqual(refill([used(-1), { claude: provider(other) }]), { name: "Claude", level: 1 });
+  assert.deepEqual(refill([used(-1), { claude: provider({ ...other, fiveHour: { usedPercent: 0, resetsAt: null, windowDurationMins: 300 } }) }]), { name: "Claude", level: 1 });
+  // Missing before its time is a reading that lacks it, not a reset.
+  assert.equal(refill([used(40), { claude: provider(other) }]), null);
+  // It is no relief while another limit of the same provider is reached.
+  assert.equal(refill([used(-1), { claude: provider({ weekly: weekly(100, 3) }) }]), null);
+});
+
+test("of several limits that reset together, the one that had least left is filled", () => {
+  const { storage } = hostStore();
+  const before = { claude: provider({ weekly: weekly(30, -0.001) }), codex: provider({ weekly: weekly(45, -0.001) }) };
+  const after = { claude: provider({ weekly: weekly(0, 6.999) }), codex: provider({ weekly: weekly(0, 6.999) }) };
+  assert.equal(refill([before, after], storage).name, "Codex");
+  // The other was part of it.
+  assert.equal(refill([after], storage), null);
+  // So is one that is read a little later.
+  const { storage: late } = hostStore();
+  assert.equal(refill([before, { claude: before.claude, codex: after.codex }], late).name, "Codex");
+  assert.equal(refill([after], late), null);
+});
+
+test("Fable resets with Claude as Claude, and by itself as Fable", () => {
+  const claude = (used, days, fableUsed, fableDays) => ({
+    claude: provider({ weekly: weekly(used, days), fable: { fetchedAt: new Date(NOW).toISOString(), weekly: weekly(fableUsed, fableDays) } }),
+  });
+  // Fable always has less left, because its use counts towards Claude's limit too.
+  const before = claude(8, -0.001, 45, -0.001);
+  const after = claude(0, 6.999, 0, 6.999);
+  // Read together, Claude first, or Fable first, which comes from a request of its own.
+  for (const between of [[], [claude(0, 6.999, 45, -0.001)], [claude(8, -0.001, 0, 6.999)]]) {
+    const { storage } = hostStore();
+    const names = [before, ...between, after, after].map(reading => refill([reading], storage)?.name ?? null);
+    assert.deepEqual(names.filter(Boolean), ["Claude"], JSON.stringify(names));
+  }
+  // At a time of its own, or cleared by the provider while Claude goes on.
+  assert.equal(refill([claude(8, 2, 45, -0.001), claude(8, 2, 0, 6.999)]).name, "Fable");
+  assert.equal(refill([claude(8, 2, 45, 2), claude(8, 2, 0, 2)]).name, "Fable");
+  // Claude has nothing to fill, so it does not stand in for Fable.
+  assert.equal(refill([claude(0, -0.001, 3, -0.001), after]).name, "Fable");
+});
+
+test("the island names a limit as the menu bar does", () => {
+  const { storage } = hostStore();
+  const other = { weekly: weekly(20, 3) };
+  const before = { claude: provider({ ...other, fiveHour: resetting(50, -1) }) };
+  const after = { claude: provider({ ...other, fiveHour: resetting(0, 299) }) };
+  const name = () => {
+    storage.setItem("modelMonitor.refills", "");
+    return refill([before, after], storage).name;
+  };
+  menubar.togglePin(storage, "claude.fiveHour");
+  assert.equal(name(), "Claude");
+  menubar.togglePin(storage, "claude.weekly");
+  assert.equal(name(), "5H");
+  // One that is not in the menu bar goes by its provider.
+  menubar.togglePin(storage, "claude.fiveHour");
+  assert.equal(name(), "Claude");
+});
+
+test("resets are shown on the island until that is switched off", () => {
+  const { storage } = hostStore();
+  const before = { claude: provider({ weekly: weekly(42, -0.001) }) };
+  const after = { claude: provider({ weekly: weekly(0, 6.999) }) };
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).island, true);
+  menubar.setIsland(storage, false);
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).island, false);
+  assert.equal(refill([before, after], storage), null);
+  // Switched on again, what reset meanwhile is not made up for.
+  menubar.setIsland(storage, true);
+  assert.equal(refill([after], storage), null);
+  // It is a setting of its own, kept when another one changes.
+  menubar.setIsland(storage, false);
+  menubar.setNotify(storage, false);
+  menubar.togglePin(storage, "codex.weekly");
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).island, false);
+});
+
+test("a refill that cannot be recorded is not shown, so it cannot repeat", () => {
+  const { data, storage } = hostStore();
+  refill([{ claude: provider({ weekly: weekly(42, -0.001) }) }], storage);
+  const after = snapshotText({ claude: provider({ weekly: weekly(0, 6.999) }) });
+  const full = menubar.storageFrom(key => data.get(key), () => false);
+  assert.equal(menubar.takeRefill(after, true, full, NOW), null);
+  // Nor does a record that is not one stop the next.
+  for (const odd of ["{", "7", '{"limits":{"claude.weekly":"x","__proto__":{"value":1}}}', '{"limits":[1]}']) {
+    data.set("modelMonitor.refills", odd);
+    assert.equal(menubar.takeRefill(after, true, storage, NOW), null);
+  }
+  assert.deepEqual(JSON.parse(data.get("modelMonitor.refills")).limits, { "claude.weekly": { value: 0, resetsAt: NOW + 6.999 * DAY * 1000 } });
+});
+
+test("the animation can be tried on the first limit in the menu bar, up to what it has left", () => {
+  const { storage } = hostStore();
+  const sample = () => menubar.view(WEEKLY, true, storage, NOW).sample;
+  // Codex weekly is the limit at risk, 30% used.
+  assert.deepEqual(sample(), { name: "Codex", level: 0.7 });
+  menubar.togglePin(storage, "codex.fiveHour");
+  menubar.togglePin(storage, "claude.weekly");
+  assert.deepEqual(sample(), { name: "Claude", level: 0.6 });
+  // A refill is what there is to use, whichever way the menu bar counts.
+  menubar.setRemaining(storage, false);
+  assert.equal(sample().level, 0.6);
+  // To the percent, where a limit that has reset is rounded up to a full pill.
+  assert.equal(menubar.view(snapshotText({ claude: provider({ weekly: weekly(3, 3) }) }), true, hostStore().storage, NOW).sample.level, 0.97);
+  assert.equal(menubar.view(null, false, storage, NOW).sample, null);
+});
+
 // Codex credits: a balance, which is all the provider reports.
 const DEC_13 = new Date(2026, 11, 13).getTime();
 function creditsText(credits) {
@@ -373,7 +563,7 @@ test("a credit balance is a note under the limits, not a row", () => {
   assert.deepEqual(view.groups.map(group => [group.name, group.items.map(item => item.id)]), [["Codex", ["codex.weekly"]]]);
   assert.deepEqual(menubar.view(creditsText(null), true, hostStore().storage, DEC_13).notes, []);
   assert.deepEqual(Object.keys(JSON.parse(menubar.viewJson(creditsText({ balance: 5 }), true, hostStore().storage, DEC_13))).sort(), [
-    "groups", "notes", "notify", "pinned", "remaining", "state", "status",
+    "groups", "island", "notes", "notify", "pinned", "remaining", "sample", "state", "status",
   ]);
 });
 

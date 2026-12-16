@@ -20,6 +20,7 @@ enum Preview {
             guard let appearance = NSAppearance(named: look.appearance) else { continue }
             ok = write(gallery(appearance: appearance, background: look.bar), to: folder.appendingPathComponent("status-\(look.name).png")) && ok
         }
+        ok = write(island(), to: folder.appendingPathComponent("island.png")) && ok
         guard !snapshots.isEmpty else { return ok }
         guard let resources = Resources.locate(),
               let model = try? String(contentsOf: resources.model, encoding: .utf8),
@@ -106,6 +107,34 @@ enum Preview {
             for image in images {
                 drawStatus(image, at: NSPoint(x: x, y: (height - image.size.height) / 2), appearance: appearance, scale: scale)
                 x += image.size.width + spacing
+            }
+        }
+    }
+
+    /// The refill on the Dynamic Island, a column for each: a limit that has reset, and one
+    /// that is tried out with less than a full pill. The moments run down the column.
+    private static func island() -> Data? {
+        let shape = IslandShape(gap: 59)
+        let columns: [(RefillTimeline, String)] = [(.init(level: 1, announces: true), "Claude"), (.init(level: 0.6, announces: false), "Fable")]
+        let moments: [(RefillTimeline) -> TimeInterval] = [
+            { _ in 0 }, { _ in 0.12 }, { _ in RefillTimeline.opening }, { _ in 1.5 }, { _ in 2.5 }, { $0.filled - 1 }, { $0.filled - 0.05 },
+            { $0.filled + 0.25 }, { $0.filled + 0.45 }, { $0.filled + 0.8 }, { $0.closes - 0.5 }, { $0.closes + 0.1 }, { $0.closes + 0.2 },
+        ]
+        let cell = NSSize(width: 200, height: 45), scale: CGFloat = 4
+        let size = NSSize(width: cell.width * CGFloat(columns.count), height: cell.height * CGFloat(moments.count))
+        return Bitmap.png(pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), scale: scale) {
+            Palette.color(0x62539a).setFill()
+            NSRect(origin: .zero, size: size).fill()
+            for (column, (timeline, name)) in columns.enumerated() {
+                let drawing = IslandRefill(name: name, timeline: timeline, shape: shape, word: "已重置")
+                for (row, moment) in moments.enumerated() {
+                    NSGraphicsContext.saveGraphicsState()
+                    let move = NSAffineTransform()
+                    move.translateX(by: CGFloat(column) * cell.width + (cell.width - drawing.size.width) / 2, yBy: size.height - CGFloat(row + 1) * cell.height + 5.5)
+                    move.concat()
+                    drawing.draw(at: moment(timeline))
+                    NSGraphicsContext.restoreGraphicsState()
+                }
             }
         }
     }

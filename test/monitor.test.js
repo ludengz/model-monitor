@@ -214,10 +214,10 @@ test("remaining mode rounds the same way everywhere", () => {
 test("preferences are sanitized and survive unavailable storage", () => {
   const store = new Map();
   const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
-  const blank = { pinned: null, pinnedAlso: [], remaining: false, alerts: true };
+  const blank = { pinned: null, pinnedAlso: [], remaining: false, alerts: true, island: true };
   assert.deepEqual(model.readPrefs(storage), blank);
   store.set(model.PREFS_KEY, JSON.stringify({ pinned: "codex.fiveHour", remaining: true, alerts: false }));
-  assert.deepEqual(model.readPrefs(storage), { pinned: "codex.fiveHour", pinnedAlso: [], remaining: true, alerts: false });
+  assert.deepEqual(model.readPrefs(storage), { pinned: "codex.fiveHour", pinnedAlso: [], remaining: true, alerts: false, island: true });
   for (const pinned of ["__proto__.weekly", "codex.daily", 7]) {
     store.set(model.PREFS_KEY, JSON.stringify({ pinned, pinnedAlso: pinned, remaining: "yes" }));
     assert.deepEqual(model.readPrefs(storage), blank);
@@ -225,7 +225,7 @@ test("preferences are sanitized and survive unavailable storage", () => {
   store.set(model.PREFS_KEY, "{not json");
   assert.equal(model.readPrefs(storage).pinned, null);
   assert.equal(model.writePrefs(storage, { pinned: "claude.weekly", remaining: false }), true);
-  assert.deepEqual(JSON.parse(store.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: false, alerts: true });
+  assert.deepEqual(JSON.parse(store.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: false, alerts: true, island: true });
   // A host may start from another choice than the Windows panel does. It holds until
   // one is stored, and anything stored that is not a choice is none.
   const left = { remaining: true };
@@ -259,7 +259,7 @@ test("further pinned limits are kept for hosts with room for more than one", () 
   assert.deepEqual(pins({ pinned: "fable.weekly", pinnedAlso: null }), ["fable.weekly", []]);
 
   assert.equal(model.writePrefs(storage, { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true }), true);
-  assert.deepEqual(JSON.parse(store.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true });
+  assert.deepEqual(JSON.parse(store.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true, island: true });
   // The tray icon has room for one number: the first pin.
   const list = rows({ claude: provider({ weekly: windowAt(60, 0.7) }), codex: provider({ weekly: windowAt(20, 0.5) }) }, NOW);
   assert.equal(model.trayState(list, model.readPrefs(storage), NOW).id, "codex.weekly");

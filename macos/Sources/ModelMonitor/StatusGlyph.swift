@@ -141,13 +141,14 @@ enum StatusGlyph {
     // any weight beside the items around it. So a pinned limit is one shape, drawn as the
     // system draws its battery: a solid block that is as full as its level, with the name
     // cut out of it. From the bottom of the 22 pt image: the dot, a point clear, and
-    // the pill, with 3 pt above it and below it.
+    // the pill, with 3 pt above it and below it. The Dynamic Island (IslandRefill) draws
+    // the same pill, and takes its measures from here.
     private static let pillY: CGFloat = 3
-    private static let pillHeight: CGFloat = 16
+    static let pillHeight: CGFloat = 16
     /// A rounded rectangle, not a capsule.
-    private static let pillRadius: CGFloat = 5
-    private static let outlineWidth: CGFloat = 1
-    private static let outlineStrength: CGFloat = 0.5
+    static let pillRadius: CGFloat = 5
+    static let outlineWidth: CGFloat = 1
+    static let outlineStrength: CGFloat = 0.5
     /// Between two pills.
     private static let pillGap: CGFloat = 6
     /// What a pill adds to its name, half at each end, and the least it may be, which is
@@ -198,7 +199,7 @@ enum StatusGlyph {
         let ink = Palette.color(coloured && Palette.isDark(appearance) ? 0xffffff : 0x000000)
         let pills = meters.map { Pill($0, ink: ink, appearance: appearance) }
         // Two levels are compared by eye, so every pill is as wide as the longest name needs.
-        let width = max(minimumPillWidth, ((pills.map(\.nameWidth).max() ?? 0) + pillPadding).rounded())
+        let width = pillWidth(for: pills.map(\.nameWidth).max() ?? 0)
         let size = NSSize(width: CGFloat(pills.count) * (width + pillGap) - pillGap, height: pillImageHeight)
         let image = NSImage(size: size, flipped: false) { _ in
             for (index, pill) in pills.enumerated() {
@@ -209,6 +210,19 @@ enum StatusGlyph {
         image.isTemplate = !coloured
         return image
     }
+
+    /// A name as it is set in a pill.
+    static func name(_ text: String, in color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: nameFont, .kern: nameKern, .foregroundColor: color])
+    }
+
+    /// How wide a pill is for a name of this width.
+    static func pillWidth(for nameWidth: CGFloat) -> CGFloat {
+        max(minimumPillWidth, (nameWidth + pillPadding).rounded())
+    }
+
+    /// The baseline of the name above the lower edge of its pill.
+    static var nameRise: CGFloat { nameBaseline - pillY }
 
     private static func carriesColour(_ tone: MenuBarView.Tone) -> Bool {
         tone == .warn || tone == .critical
@@ -304,9 +318,7 @@ enum StatusGlyph {
         let nameWidth: CGFloat
 
         init(_ meter: Meter, ink: NSColor, appearance: NSAppearance) {
-            func name(in color: NSColor) -> NSAttributedString {
-                NSAttributedString(string: meter.caption, attributes: [.font: StatusGlyph.nameFont, .kern: StatusGlyph.nameKern, .foregroundColor: color])
-            }
+            func name(in color: NSColor) -> NSAttributedString { StatusGlyph.name(meter.caption, in: color) }
             self.meter = meter
             self.ink = ink
             switch meter.tone {
@@ -389,7 +401,7 @@ enum StatusGlyph {
     }
 
     /// The edge of a pill where it is empty, all of it inside the pill.
-    private static func outline(of rect: NSRect, color: NSColor) {
+    static func outline(of rect: NSRect, color: NSColor) {
         let inset = outlineWidth / 2
         let path = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), xRadius: pillRadius - inset, yRadius: pillRadius - inset)
         path.lineWidth = outlineWidth

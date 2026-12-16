@@ -69,7 +69,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(view.status.meters.map(\.text), ["40"])
         XCTAssertEqual(view.status.meters.map(\.remaining), [false])
         XCTAssertFalse(view.remaining)
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":[],"remaining":false,"alerts":true}"#)
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":[],"remaining":false,"alerts":true,"island":true}"#)
 
         // A second engine on the same store, as after a restart, reads the same choice.
         view = try XCTUnwrap(try makeEngine(store).view(snapshot: text, connected: true, now: now))
@@ -96,7 +96,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().status.meters.map(\.tone), [.calm, .warn])
         XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex"])
         XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left; Codex 7D 70% left, ahead of pace")
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true}"#)
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true,"island":true}"#)
 
         // A third stands beside them.
         engine.togglePin("codex.fiveHour", shown: try view().pinned)
@@ -160,8 +160,8 @@ final class UsageEngineTests: XCTestCase {
     }
 
     func testValidationKeepsTheStatusItemDrawable() throws {
-        func view(_ meters: String) throws -> MenuBarView {
-            let json = #"{"state":"live","status":{"meters":[\#(meters)],"tooltip":"","spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":false,"notify":true}"#
+        func view(_ meters: String, sample: String = "null") throws -> MenuBarView {
+            let json = #"{"state":"live","status":{"meters":[\#(meters)],"tooltip":"","spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":false,"notify":true,"island":true,"sample":\#(sample)}"#
             return try JSONDecoder().decode(MenuBarView.self, from: Data(json.utf8)).validated()
         }
         func meter(_ text: String, fraction: Double = 0.5, pace: String = "0.5", caption: String = "") -> String {
@@ -184,6 +184,28 @@ final class UsageEngineTests: XCTestCase {
             XCTAssertEqual(meters.map(\.caption), [""], odd)
             XCTAssertEqual(meters.map(\.text), ["40"], odd)
         }
+        // The refill on the island is drawn with the same kind of name, up to a full pill.
+        XCTAssertEqual(try view("", sample: #"{"name":"Claude","level":7}"#).sample, Refill(name: "Claude", level: 1))
+        XCTAssertNil(try view("", sample: #"{"name":"<b>","level":1}"#).sample)
+        XCTAssertNil(try view("").sample)
+    }
+
+    func testALimitThatHasResetIsRefilledOnce() throws {
+        // The record has to outlive an engine, as it does a start of the app.
+        let store = MemoryStore()
+        let before = try snapshot(["claude": ["weekly": window(42, elapsed: 1.0001, days: 7)]])
+        let after = try snapshot(["claude": ["weekly": window(0, elapsed: 0, days: 7)]])
+        XCTAssertNil(try makeEngine(store).takeRefill(snapshot: before, now: now))
+        let engine = try makeEngine(store)
+        XCTAssertEqual(engine.takeRefill(snapshot: after, now: now), Refill(name: "Claude", level: 1))
+        XCTAssertNil(engine.takeRefill(snapshot: after, now: now))
+        XCTAssertEqual(engine.view(snapshot: after, connected: true, now: now)?.sample, Refill(name: "Claude", level: 1))
+
+        XCTAssertEqual(engine.view(snapshot: after, connected: true, now: now)?.island, true)
+        engine.setIsland(false)
+        XCTAssertEqual(engine.view(snapshot: after, connected: true, now: now)?.island, false)
+        XCTAssertNil(engine.takeRefill(snapshot: before, now: now))
+        XCTAssertNil(engine.lastError)
     }
 }
 

@@ -11,6 +11,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         var automatic: () -> Void = {}
         var setRemaining: (Bool) -> Void = { _ in }
         var setNotify: (Bool) -> Void = { _ in }
+        var setIsland: (Bool) -> Void = { _ in }
+        var tryIsland: () -> Void = {}
         var setLoginItem: (Bool) -> Void = { _ in }
         var willOpen: () -> Void = {}
     }
@@ -23,6 +25,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         var loginItem: Bool?
         /// Notifications are on here but turned off for the app in System Settings.
         var notificationsBlocked = false
+        /// A connected screen has a Dynamic Island. Without one its items are hidden.
+        var hasIsland = false
     }
 
     let menu = NSMenu()
@@ -43,6 +47,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     private let leftItem = NSMenuItem(title: "Show Percent Left", action: #selector(showLeft), keyEquivalent: "")
     private let usedItem = NSMenuItem(title: "Show Percent Used", action: #selector(showUsed), keyEquivalent: "")
     private let notifyItem = NSMenuItem(title: "Notify at Limits", action: #selector(toggleNotify), keyEquivalent: "")
+    private let islandItem = NSMenuItem(title: "Show Resets in Dynamic Island", action: #selector(toggleIsland), keyEquivalent: "")
+    // Temporary: plays the animation on demand, for as long as it is being tuned.
+    private let tryIslandItem = NSMenuItem(title: "Try Dynamic Island Animation", action: #selector(tryIsland), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
 
     override init() {
@@ -50,7 +57,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         menu.minimumWidth = LimitRowView.width
-        for item in [automaticItem, leftItem, usedItem, notifyItem, loginItem] { item.target = self }
+        for item in [automaticItem, leftItem, usedItem, notifyItem, islandItem, tryIslandItem, loginItem] { item.target = self }
         if #available(macOS 14.4, *) {
             automaticItem.subtitle = "Shows the limit most at risk"
         } else {
@@ -59,6 +66,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         automaticItem.toolTip = "The menu bar shows whichever limit is most at risk: nearly used up, or ahead of its pace."
         leftItem.toolTip = "The menu bar and this menu count down what is left, like a battery."
         usedItem.toolTip = "The menu bar and this menu count up what is used."
+        islandItem.toolTip = "A limit fills up again in the Dynamic Island when it resets, or when you are next at the Mac."
+        tryIslandItem.toolTip = "Fills the first limit in the menu bar up to what it has left now."
     }
 
     /// Shows a view. False when it is the one already shown, and nothing was touched.
@@ -70,7 +79,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         // Rebuilding swaps every item, which a menu that is open shows as a jump, so
         // the items are rebuilt only when their arrangement changes; otherwise the
         // existing rows take the new readings in place.
-        let arrangement = ([message(for: view, extras) ?? "", extras.loginItem == nil ? "-" : "+", "\(view.notes.count)"]
+        let arrangement = ([message(for: view, extras) ?? "", extras.loginItem == nil ? "-" : "+", extras.hasIsland ? "+" : "-", "\(view.notes.count)"]
             + view.groups.flatMap { group in group.items.map { "\(group.key)/\($0.id)" } }).joined(separator: "|")
         if arrangement != layout {
             layout = arrangement
@@ -85,6 +94,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         notifyItem.state = view.notify ? .on : .off
         notifyItem.title = view.notify && extras.notificationsBlocked ? "Notify at Limits (Off in System Settings)" : "Notify at Limits"
         notifyItem.toolTip = "A notification when a limit is on pace to run out early, at 90%, at the limit, and when it resets. Each once per window."
+        islandItem.state = view.island ? .on : .off
+        tryIslandItem.isEnabled = view.sample != nil
         loginItem.state = extras.loginItem == true ? .on : .off
         return true
     }
@@ -141,6 +152,10 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.addItem(leftItem)
         menu.addItem(usedItem)
         menu.addItem(notifyItem)
+        if extras.hasIsland {
+            menu.addItem(islandItem)
+            menu.addItem(tryIslandItem)
+        }
         menu.addItem(.separator())
         if extras.loginItem != nil { menu.addItem(loginItem) }
         let quit = NSMenuItem(title: "Quit Model Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -156,6 +171,8 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     @objc private func showLeft() { actions.setRemaining(true) }
     @objc private func showUsed() { actions.setRemaining(false) }
     @objc private func toggleNotify() { actions.setNotify(!(view?.notify ?? true)) }
+    @objc private func toggleIsland() { actions.setIsland(!(view?.island ?? true)) }
+    @objc private func tryIsland() { actions.tryIsland() }
     @objc private func toggleLoginItem() { actions.setLoginItem(!(extras.loginItem ?? false)) }
 
     // MARK: NSMenuDelegate

@@ -21,10 +21,17 @@
   const EARLY_ALERT = { minSpan: 86400000, minUsed: 50, minLead: 0.1 };
   // A reset is announced only while it is news.
   const RESET_NEWS_MS = 6 * 3600000;
+  // A limit within another one. When both reset, the refill is the whole's.
+  const PART_OF = { "fable.weekly": "claude.weekly" };
+  // Limits whose windows end this close together have reset together.
+  const SAME_RESET_MS = 5 * 60000;
+  // A smaller use than this that goes back to nothing is a correction, not a reset.
+  const MIN_CLEARED = 5;
   const TOOLTIP_LIMIT = 127;
   const PREFS_KEY = "modelMonitor.prefs";
   const ALERTS_KEY = "modelMonitor.alerts";
-  const DEFAULT_PREFS = { pinned: null, pinnedAlso: [], remaining: false, alerts: true };
+  const REFILLS_KEY = "modelMonitor.refills";
+  const DEFAULT_PREFS = { pinned: null, pinnedAlso: [], remaining: false, alerts: true, island: true };
   // Credits are not one thing. Each provider grants, spends and counts its own in its
   // own way, and an API balance is something else again, so they are never pooled and
   // never just "credits": each kind is named for whose they are. An entry here gives
@@ -289,6 +296,75 @@
     }
     return due;
   }
+  // What is kept of each limit, to see that it has reset: its last reading.
+  function readRefills(storage) {
+    const stored = readJson(storage, REFILLS_KEY);
+    const time = value => (Number.isFinite(value) ? value : null);
+    const limits = Object.entries(stored?.limits || {})
+      .filter(([id, last]) => isLimitId(id) && Number.isFinite(last?.value))
+      .map(([id, last]) => [id, { value: last.value, resetsAt: time(last.resetsAt) }]);
+    return { limits: Object.fromEntries(limits), endedAt: time(stored?.endedAt) };
+  }
+  // The limit that has reset since the last call, or null. Of several the one that had
+  // least left is returned and stands for all, except that Claude stands for Fable. It need not have been nearly used up: a
+  // weekly limit seldom is, and its reset is still the moment it is full again. A caller
+  // that could not show it now should not ask, and is told when it does: the readings
+  // are kept in storage, so days can lie between, or a restart. Like takeAlerts this
+  // records what it returns, and returns nothing that it could not record.
+  function takeRefill(rowList, storage, now = Date.now()) {
+    const { limits, endedAt } = readRefills(storage);
+    const before = { ...limits };
+    const list = metrics(rowList);
+    const due = [];
+    const together = (a, b) => a !== null && b !== null && Math.abs(a - b) <= SAME_RESET_MS;
+    const add = (m, last) => {
+      // At nothing used there is nothing to fill.
+      if (Math.round(last.value) > 0) due.push({ ...m, before: last.value, endedAt: last.resetsAt === null ? now : Math.min(last.resetsAt, now) });
+    };
+    for (const m of list) {
+      if (m.stale) continue;
+      const last = limits[m.id];
+      if (last) {
+        const passed = last.resetsAt !== null && last.resetsAt <= now;
+        // How many hours later this window ends. Within one hour it is the same window.
+        const later = m.resetsAt === null || last.resetsAt === null ? null : resetHour(m.resetsAt) - resetHour(last.resetsAt);
+        // An older window than the last one is an old reading, answered from a cache.
+        if (later !== null && later < -1) continue;
+        // Before its time, a later end alone can be a correction; less used is a reset.
+        const isNew = later === null ? passed : later > 1 && (passed || m.value < last.value);
+        // Nothing used any more is a reset whatever the times say: they can be missing, or
+        // stay as they were when a provider clears a limit ahead of time.
+        const isCleared = Math.round(m.value) === 0 && last.value >= MIN_CLEARED;
+        if (isNew || isCleared) add(m, last);
+      }
+      limits[m.id] = { value: m.value, resetsAt: m.resetsAt };
+    }
+    for (const [id, last] of Object.entries(limits)) {
+      const [rowKey, kind] = id.split(".");
+      const row = rowList.find(candidate => candidate.key === rowKey);
+      if (!row || row.stale || row.waiting || list.some(m => m.id === id)) continue;
+      // Some providers report no window from its reset until it is used again. While
+      // another limit of the provider is reached, that is no relief.
+      if (last.resetsAt === null || last.resetsAt > now || list.some(m => m.id.startsWith(`${rowKey}.`) && m.value >= 100)) continue;
+      add({ id, provider: title(row.label), period: PERIOD[kind], name: `${title(row.label)} ${PERIOD[kind]}`, value: 0 }, last);
+      delete limits[id];
+    }
+    // Whether the whole that a limit is part of resets with it. The two are read by
+    // different requests, so the whole may still be due: its last window says that it
+    // ended at the same time.
+    const isCovered = m => {
+      const whole = PART_OF[m.id];
+      if (!whole) return false;
+      if (due.some(other => other.id === whole && together(other.endedAt, m.endedAt))) return true;
+      return Math.round(before[whole]?.value) > 0 && together(before[whole].resetsAt, m.endedAt);
+    };
+    // Limits that reset together are not always read together. One that ended with the
+    // last one returned was part of that.
+    const [first = null] = due
+      .filter(m => !together(m.endedAt, endedAt) && !isCovered(m))
+      .sort((a, b) => b.before - a.before);
+    return writeJson(storage, REFILLS_KEY, { limits, endedAt: first ? first.endedAt : endedAt }) ? first : null;
+  }
   // Several alerts at once become one notification; it is a warning unless all are good news.
   function mergeAlerts(due) {
     if (due.length === 1) return { title: due[0].title, text: due[0].text, level: due[0].level };
@@ -346,15 +422,16 @@
   function readPrefs(storage, defaults = DEFAULT_PREFS) {
     const stored = readJson(storage, PREFS_KEY);
     const [pinned = null, ...pinnedAlso] = new Set([stored?.pinned].concat(stored?.pinnedAlso).filter(isLimitId));
-    return { pinned, pinnedAlso, remaining: typeof stored?.remaining === "boolean" ? stored.remaining : defaults.remaining, alerts: alertMode(stored?.alerts) };
+    return { pinned, pinnedAlso, remaining: typeof stored?.remaining === "boolean" ? stored.remaining : defaults.remaining, alerts: alertMode(stored?.alerts), island: stored?.island !== false };
   }
-  // true: a notification and a highlight on the card. "quiet": the highlight only.
-  // false: neither.
+  // alerts. true: a notification and a highlight on the card. "quiet": the highlight
+  // only. false: neither. (island is whether a Mac shows a refill on its Dynamic
+  // Island; nothing on Windows reads it.)
   function alertMode(value) {
     return value === false ? false : value === "quiet" ? "quiet" : true;
   }
   function writePrefs(storage, prefs) {
-    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || [], remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts) });
+    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || [], remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts), island: prefs.island !== false });
   }
   // Fetches the bridge snapshot for both pages. The timeout bounds a hung request
   // so it cannot freeze polling; anything unusable throws.
@@ -367,7 +444,7 @@
   }
   const model = {
     rows, remaining, duration, staleAge, metrics, notes, cells, columns, caption, pickTray, trayState, forecast, shortForecast, resetClock,
-    shownValue, percentText, alertsDue, mergeAlerts, pruneSeen, takeAlerts, alertedRows, readPrefs, writePrefs, readJson, writeJson, loadSnapshot, PREFS_KEY, ALERTS_KEY,
+    shownValue, percentText, alertsDue, takeRefill, mergeAlerts, pruneSeen, takeAlerts, alertedRows, readPrefs, writePrefs, readJson, writeJson, loadSnapshot, PREFS_KEY, ALERTS_KEY,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = model;
   else root.MonitorModel = model;
