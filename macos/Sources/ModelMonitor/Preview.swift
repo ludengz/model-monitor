@@ -20,6 +20,7 @@ enum Preview {
             guard let appearance = NSAppearance(named: look.appearance) else { continue }
             ok = write(gallery(appearance: appearance, background: look.bar), to: folder.appendingPathComponent("status-\(look.name).png")) && ok
         }
+        ok = write(water(), to: folder.appendingPathComponent("water.png")) && ok
         ok = write(island(), to: folder.appendingPathComponent("island.png")) && ok
         guard !snapshots.isEmpty else { return ok }
         guard let resources = Resources.locate(),
@@ -83,17 +84,19 @@ enum Preview {
             number("91", 0.91, 0.6, .critical),
             number("100", 1, 0.9, .critical),
             number("30", 0.30, 0.2, .calm, stale: true),
-            // Pinned limits, in the states of the design: within their pace (a template),
-            // one ahead of it, one nearly used up, three, out of date, one alone.
-            .init([pill("Claude", 0.52, 0.45, .calm), pill("Fable", 0.59, 0.45, .calm)]),
-            .init([pill("Claude", 0.34, 0.45, .warn), pill("Fable", 0.59, 0.45, .calm)]),
-            .init([pill("5H", 0.07, 0.38, .critical), pill("7D", 0.34, 0.45, .warn)]),
-            .init([pill("Claude", 0.34, 0.45, .warn), pill("Fable", 0.59, 0.45, .calm), pill("Codex", 0.70, 0.58, .calm)]),
-            .init([pill("Claude", 0.34, 0.45, .warn, stale: true), pill("Fable", 0.59, 0.45, .calm, stale: true)]),
-            .init([pill("Claude", 0.34, 0.45, .warn)]),
+            // Pinned limits: one short of its pace and one with some to spare, both with some
+            // to spare (a template), both on their pace, one nearly used up, three, out of
+            // date, and one alone that is too young for a pace.
+            .init([pill("Claude", 0.26, 0.40, .warn), pill("Fable", 0.70, 0.58, .calm)]),
+            .init([pill("Claude", 0.59, 0.40, .calm), pill("Fable", 0.70, 0.58, .calm)]),
+            .init([pill("Claude", 0.41, 0.40, .calm), pill("Fable", 0.57, 0.58, .calm)]),
+            .init([pill("5H", 0.07, 0.38, .critical), pill("7D", 0.60, 0.45, .calm)]),
+            .init([pill("Claude", 0.26, 0.40, .warn), pill("Fable", 0.70, 0.58, .calm), pill("Codex", 0.48, 0.50, .warn)]),
+            .init([pill("Claude", 0.26, 0.40, .warn, stale: true), pill("Fable", 0.70, 0.58, .calm, stale: true)]),
+            .init([pill("Claude", 0.98, nil, .calm)]),
             // The same limits counted as what is used.
-            .init([pill("Claude", 0.66, 0.55, .warn, remaining: false), pill("Fable", 0.41, 0.55, .calm, remaining: false)]),
-            .init([pill("5H", 0.93, 0.62, .critical, remaining: false), pill("7D", 0.66, 0.55, .warn, remaining: false)]),
+            .init([pill("Claude", 0.74, 0.60, .warn, remaining: false), pill("Fable", 0.30, 0.42, .calm, remaining: false)]),
+            .init([pill("5H", 0.93, 0.62, .critical, remaining: false), pill("7D", 0.40, 0.55, .calm, remaining: false)]),
         ]
         let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) }
         let spacing: CGFloat = 16
@@ -107,6 +110,36 @@ enum Preview {
             for image in images {
                 drawStatus(image, at: NSPoint(x: x, y: (height - image.size.height) / 2), appearance: appearance, scale: scale)
                 x += image.size.width + spacing
+            }
+        }
+    }
+
+    /// The water in two pills on its way to a new level, a column for each change: the first
+    /// reading, more used, a reset, and the other way of counting. Time runs down the column.
+    private static func water() -> Data? {
+        guard let appearance = NSAppearance(named: .darkAqua) else { return nil }
+        func content(_ claude: CGFloat, _ fable: CGFloat, remaining: Bool = true) -> StatusGlyph.Content {
+            let pace: CGFloat = remaining ? 0.40 : 0.60
+            return .init([
+                .init(caption: "Claude", text: "", fraction: claude, pace: pace, tone: .calm, remaining: remaining),
+                .init(caption: "Fable", text: "", fraction: fable, pace: pace, tone: .calm, remaining: remaining),
+            ])
+        }
+        let columns: [([String: CGFloat], StatusGlyph.Content)] = [
+            ([:], content(0.26, 0.70)), (["Claude": 0.50, "Fable": 0.70], content(0.26, 0.70)),
+            (["Claude": 0.08, "Fable": 0.30], content(1, 1)), (["Claude": 0.26, "Fable": 0.70], content(0.74, 0.30, remaining: false)),
+        ]
+        let moments: [TimeInterval] = [0, 0.07, 0.15, 0.25, 0.4, 0.6, 0.9, 1.2, PillFlow.duration]
+        let cell = NSSize(width: 126, height: 30), scale: CGFloat = 6
+        let size = NSSize(width: cell.width * CGFloat(columns.count), height: cell.height * CGFloat(moments.count))
+        return Bitmap.png(pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), scale: scale, appearance: appearance) {
+            Palette.color(0x8e5324).setFill()
+            NSRect(origin: .zero, size: size).fill()
+            for (column, (levels, content)) in columns.enumerated() {
+                for (row, moment) in moments.enumerated() {
+                    let image = StatusGlyph.image(for: content, appearance: appearance, water: PillFlow(from: levels, to: content)?.water(at: moment))
+                    drawStatus(image, at: NSPoint(x: CGFloat(column) * cell.width + 10, y: size.height - CGFloat(row + 1) * cell.height + 4), appearance: appearance, scale: scale)
+                }
             }
         }
     }

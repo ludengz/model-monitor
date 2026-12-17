@@ -40,17 +40,16 @@ enum Palette {
 /// Draws the status item. The limit the menu bar chose by itself is a number over a
 /// hairline level bar with its pace mark, the menu bar counterpart of the Windows tray
 /// tile (desktop/IconArt.cs), as wide as an ordinary menu bar icon. Pinned limits, up
-/// to three, have no number: each is a pill with its name in it, filled with what is
-/// left (or used, when that is chosen), and a pace dot below, side by side in the order
-/// the menu lists them. While usage is within its pace the image is a template, tinted by
-/// the menu bar like every system item; colour appears only for a limit that is ahead of
-/// its pace (amber) or nearly used up (red).
+/// to three, have no number: each is a pill with its name in it, filled like a vessel with
+/// what is left (or used, when that is chosen), side by side in the order the menu lists
+/// them. While usage is within its pace the image is a template, tinted by the menu bar
+/// like every system item; colour appears only for a limit that is ahead of its pace
+/// (amber) or nearly used up (red).
 enum StatusGlyph {
     /// The number over its bar, and the brand mark: as tall as an ordinary icon.
     static let height: CGFloat = 18
-    /// Pinned limits take all the height the menu bar gives an item
-    /// (NSStatusBar.system.thickness): a pill as tall as the battery beside it, in the
-    /// middle, with room under it for the pace dot.
+    /// Pinned limits take the height the menu bar gives an item
+    /// (NSStatusBar.system.thickness), with the pill in the middle.
     static let pillImageHeight: CGFloat = 22
 
     /// One limit as it is drawn.
@@ -61,38 +60,40 @@ enum StatusGlyph {
         /// The number, which is drawn for a meter without a caption.
         var text: String
         var fraction: CGFloat
+        /// Where the pace mark stands under a number. A pill has no mark, so it has no
+        /// pace here: kept, it would be a new picture each time it moved unseen.
         var pace: CGFloat?
+        /// Ahead of its pace by as much as a pill says in colour.
+        var isAhead: Bool
         var tone: MenuBarView.Tone
         /// Out of date: the picture is faded.
         var stale: Bool
         /// The level is what is left. False: what is used.
         var remaining: Bool
 
-        /// paceSteps is how many places the pace mark can take on the bar this meter is
-        /// drawn with.
-        init(_ meter: MenuBarView.Meter, paceSteps: CGFloat = StatusGlyph.paceSteps) {
-            caption = meter.caption
-            text = meter.text
-            fraction = CGFloat(meter.fraction)
-            // The pace mark moves with the clock (ten seconds of a week is a
-            // sixty-thousandth of the bar) but is drawn to the nearest half point. Kept
-            // as it is drawn, a reading whose mark has not moved compares as the same
-            // picture, and the item is not drawn again on every poll.
-            pace = meter.pace.map { (CGFloat($0) * paceSteps).rounded() / paceSteps }
-            tone = meter.tone
-            stale = meter.stale
-            remaining = meter.remaining
+        init(_ meter: MenuBarView.Meter) {
+            self.init(
+                caption: meter.caption, text: meter.text, fraction: CGFloat(meter.fraction), pace: meter.pace.map { CGFloat($0) },
+                tone: meter.tone, stale: meter.stale, remaining: meter.remaining
+            )
         }
 
         init(caption: String = "", text: String, fraction: CGFloat, pace: CGFloat?, tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) {
             self.caption = caption
             self.text = text
             self.fraction = fraction
-            self.pace = pace
+            // The pace mark moves with the clock (ten seconds of a week is a
+            // sixty-thousandth of the bar) but is drawn to the nearest half point. Kept
+            // as it is drawn, a reading whose mark has not moved compares as the same
+            // picture, and the item is not drawn again on every poll.
+            self.pace = caption.isEmpty ? pace.map { ($0 * StatusGlyph.paceSteps).rounded() / StatusGlyph.paceSteps } : nil
+            isAhead = pace.map { (remaining ? $0 - fraction : fraction - $0) >= StatusGlyph.paceTolerance } ?? false
             self.tone = tone
             self.stale = stale
             self.remaining = remaining
         }
+
+        fileprivate var carriesColour: Bool { tone == .critical || isAhead }
     }
 
     /// The picture: its meters from left to right. None is the brand mark.
@@ -100,11 +101,7 @@ enum StatusGlyph {
         var meters: [Meter]
 
         init(_ status: MenuBarView.Status) {
-            // The dot under a pill stands at its exact place, where the mark across the
-            // bar under a number keeps to the half point.
-            let captioned = Content(status.meters.map { Meter($0) }).isCaptioned
-            let steps = captioned ? StatusGlyph.pillPaceSteps : StatusGlyph.paceSteps
-            self.init(status.meters.map { Meter($0, paceSteps: steps) })
+            self.init(status.meters.map { Meter($0) })
         }
 
         init(_ meters: [Meter]) {
@@ -140,13 +137,12 @@ enum StatusGlyph {
     // Pinned limits. A small name over a thin level made two rows in 22 pt, neither with
     // any weight beside the items around it. So a pinned limit is one shape, drawn as the
     // system draws its battery: a solid block that is as full as its level, with the name
-    // cut out of it. From the bottom of the 22 pt image: the dot, a point clear, and
-    // the pill, with 3 pt above it and below it. The Dynamic Island (IslandRefill) draws
-    // the same pill, and takes its measures from here.
-    private static let pillY: CGFloat = 3
-    static let pillHeight: CGFloat = 16
+    // cut out of it, 2 pt clear of the image above and below. The Dynamic Island
+    // (IslandRefill) draws the same pill, and takes its measures from here.
+    private static let pillY: CGFloat = 2
+    static let pillHeight: CGFloat = 18
     /// A rounded rectangle, not a capsule.
-    static let pillRadius: CGFloat = 5
+    static let pillRadius: CGFloat = 6
     static let outlineWidth: CGFloat = 1
     static let outlineStrength: CGFloat = 0.5
     /// Between two pills.
@@ -154,26 +150,26 @@ enum StatusGlyph {
     /// What a pill adds to its name, half at each end, and the least it may be, which is
     /// what "5H" and "7D" take.
     private static let pillPadding: CGFloat = 10
-    private static let minimumPillWidth: CGFloat = 30
+    private static let minimumPillWidth: CGFloat = 32
     /// The least that is drawn of a level above nothing, so that a little is not mistaken
     /// for it.
     private static let minimumFill: CGFloat = 2
-    private static let nameFont = NSFont.systemFont(ofSize: 11, weight: .bold)
+    /// How far ahead of an even pace a limit may be, as a share of the window, before its
+    /// pill turns amber. A week makes up for this much in seven hours.
+    private static let paceTolerance: CGFloat = 0.04
+    private static let nameFont = NSFont.systemFont(ofSize: 12, weight: .bold)
     /// The system font is spaced wider the smaller it is set. The design set the name at
-    /// 22 px for a Retina display, with the spacing of that size, and its 46 pt pill is
+    /// 24 px for a Retina display, with the spacing of that size, and its 50 pt pill is
     /// "Claude" as wide as that. This is the difference between the two sizes.
-    private static let nameKern: CGFloat = -0.46
-    /// Puts capitals 7.75 pt tall in the middle of the pill.
+    private static let nameKern: CGFloat = -0.42
+    /// Puts capitals 8.5 pt tall in the middle of the pill.
     private static let nameBaseline: CGFloat = 7
-    private static let dotSize: CGFloat = 2
-    /// Places the pace dot can take. It stands at its exact place, but compared exactly
-    /// every poll would be a new picture. These are under a quarter of a point apart on a
-    /// 46 pt pill, half a pixel on a Retina display.
-    private static let pillPaceSteps: CGFloat = 200
 
-    static func image(for content: Content, appearance: NSAppearance) -> NSImage {
+    /// water: the pills while their levels are moving (PillFlow), one for each meter. nil:
+    /// at rest, as they are for all but a second after a reading that changed one.
+    static func image(for content: Content, appearance: NSAppearance, water: [PillFlow.Water?]? = nil) -> NSImage {
         guard let first = content.meters.first else { return brand() }
-        return content.isCaptioned ? pills(content.meters, appearance: appearance) : number(first, appearance: appearance)
+        return content.isCaptioned ? pills(content.meters, appearance: appearance, water: water) : number(first, appearance: appearance)
     }
 
     // Both kinds of image are templates, drawn in black and tinted by the menu bar, until
@@ -194,21 +190,31 @@ enum StatusGlyph {
         return image
     }
 
-    private static func pills(_ meters: [Meter], appearance: NSAppearance) -> NSImage {
-        let coloured = meters.contains { carriesColour($0.tone) }
+    private static func pills(_ meters: [Meter], appearance: NSAppearance, water: [PillFlow.Water?]?) -> NSImage {
+        let width = pillWidth(of: meters)
+        let coloured = meters.contains(where: \.carriesColour)
         let ink = Palette.color(coloured && Palette.isDark(appearance) ? 0xffffff : 0x000000)
-        let pills = meters.map { Pill($0, ink: ink, appearance: appearance) }
-        // Two levels are compared by eye, so every pill is as wide as the longest name needs.
-        let width = pillWidth(for: pills.map(\.nameWidth).max() ?? 0)
+        let pills = meters.map { Pill($0, width: width, ink: ink, appearance: appearance) }
         let size = NSSize(width: CGFloat(pills.count) * (width + pillGap) - pillGap, height: pillImageHeight)
         let image = NSImage(size: size, flipped: false) { _ in
             for (index, pill) in pills.enumerated() {
-                draw(faded: pill.meter.stale) { pill.draw(at: CGFloat(index) * (width + pillGap), width: width) }
+                let moving = water.flatMap { index < $0.count ? $0[index] : nil }
+                draw(faded: pill.isStale) { pill.draw(at: CGFloat(index) * (width + pillGap), water: moving) }
             }
             return true
         }
         image.isTemplate = !coloured
         return image
+    }
+
+    /// How full each pill is drawn, as a share of its width: to the whole point.
+    static func levels(of content: Content) -> [CGFloat] {
+        let width = pillWidth(of: content.meters)
+        return content.meters.map { filled($0, of: width) / width }
+    }
+
+    private static func filled(_ meter: Meter, of width: CGFloat) -> CGFloat {
+        meter.fraction > 0 ? max(minimumFill, (min(1, meter.fraction) * width).rounded()) : 0
     }
 
     /// A name as it is set in a pill.
@@ -219,6 +225,11 @@ enum StatusGlyph {
     /// How wide a pill is for a name of this width.
     static func pillWidth(for nameWidth: CGFloat) -> CGFloat {
         max(minimumPillWidth, (nameWidth + pillPadding).rounded())
+    }
+
+    /// Two levels are compared by eye, so every pill is as wide as the longest name needs.
+    private static func pillWidth(of meters: [Meter]) -> CGFloat {
+        pillWidth(for: meters.map { name($0.caption, in: .black).size().width }.max() ?? 0)
     }
 
     /// The baseline of the name above the lower edge of its pill.
@@ -302,102 +313,103 @@ enum StatusGlyph {
         }
     }
 
-    /// A pinned limit, measured and inked: a pill filled from the left to its level, the
-    /// name across it, and the pace dot under it. The pill is drawn in two parts that
-    /// meet on a whole point, the fill and the rest, each with its share of the name.
+    /// A pinned limit, measured and inked: a pill filled from the left to its level, with
+    /// the name across it. It is drawn in two parts that meet on a whole point, the fill and
+    /// the rest, each with its share of the name.
     private struct Pill {
-        let meter: Meter
-        /// The menu bar's own ink, which the outline and the pace dot keep in every state.
-        let ink: NSColor
-        let fill: NSColor
-        /// What the rest stands on. nil: clear, inside an outline.
-        let ground: NSColor?
-        /// The name on the fill. nil: cut out of it, so that the menu bar shows through.
-        let nameOnFill: NSAttributedString?
-        let name: NSAttributedString
-        let nameWidth: CGFloat
-
-        init(_ meter: Meter, ink: NSColor, appearance: NSAppearance) {
-            func name(in color: NSColor) -> NSAttributedString { StatusGlyph.name(meter.caption, in: color) }
-            self.meter = meter
-            self.ink = ink
-            switch meter.tone {
-            case .calm, .none:
-                fill = ink
-                ground = nil
-                nameOnFill = nil
-                self.name = name(in: ink)
-            case .warn:
-                fill = Palette.resolve(Palette.pillAmber, for: appearance)
-                ground = nil
-                nameOnFill = name(in: Palette.resolve(Palette.pillAmberName, for: appearance))
-                self.name = name(in: ink)
-            case .critical:
-                // Red is the part that is used, whichever way the level counts.
-                let red = Palette.resolve(Palette.pillRed, for: appearance), white = Palette.color(0xffffff)
-                fill = meter.remaining ? white : red
-                ground = meter.remaining ? red : nil
-                // A tenth of a pill seldom reaches its name; where it does, red on white.
-                nameOnFill = name(in: meter.remaining ? red : white)
-                self.name = name(in: meter.remaining ? white : ink)
-            }
-            nameWidth = self.name.size().width
+        /// What one part is made of.
+        private struct Paint {
+            /// nil: clear, inside an outline.
+            var fill: NSColor?
+            /// The name on this part. nil: cut out of the fill, so that the menu bar shows
+            /// through.
+            var name: NSAttributedString?
         }
 
-        func draw(at x: CGFloat, width: CGFloat) {
-            let rect = NSRect(x: x, y: StatusGlyph.pillY, width: width, height: StatusGlyph.pillHeight)
-            let level = min(1, max(0, meter.fraction))
-            let filled = level > 0 ? max(StatusGlyph.minimumFill, (level * width).rounded()) : 0
-            let parts = rect.divided(atDistance: filled, from: .minXEdge)
+        let isStale: Bool
+        private let filled: CGFloat
+        private let width: CGFloat
+        private let ink: NSColor
+        private let name: NSAttributedString
+        private let nameWidth: CGFloat
+        private let full: Paint
+        private let rest: Paint
+
+        init(_ meter: Meter, width: CGFloat, ink: NSColor, appearance: NSAppearance) {
+            func name(in color: NSColor) -> NSAttributedString { StatusGlyph.name(meter.caption, in: color) }
+            isStale = meter.stale
+            filled = StatusGlyph.filled(meter, of: width)
+            self.width = width
+            self.ink = ink
+            self.name = name(in: ink)
+            nameWidth = self.name.size().width
+            let empty = Paint(name: name(in: ink))
+            if meter.tone == .critical {
+                // Red is the part that is used, whichever way the level counts. A tenth of
+                // a pill seldom reaches its name; where it does, red on white.
+                let red = Palette.resolve(Palette.pillRed, for: appearance), white = Palette.color(0xffffff)
+                let used = Paint(fill: red, name: name(in: white)), left = Paint(fill: white, name: name(in: red))
+                full = meter.remaining ? left : used
+                rest = meter.remaining ? used : empty
+            } else {
+                full = meter.isAhead
+                    ? Paint(fill: Palette.resolve(Palette.pillAmber, for: appearance), name: name(in: Palette.resolve(Palette.pillAmberName, for: appearance)))
+                    : Paint(fill: ink)
+                rest = empty
+            }
+        }
+
+        /// water: where the level is while it moves. nil: at rest.
+        func draw(at x: CGFloat, water moving: PillFlow.Water?) {
+            let pill = NSRect(x: x, y: StatusGlyph.pillY, width: width, height: StatusGlyph.pillHeight)
+            let shape = NSBezierPath(roundedRect: pill, xRadius: StatusGlyph.pillRadius, yRadius: StatusGlyph.pillRadius)
+            let water: NSBezierPath
+            if let moving {
+                water = Wave.fill(of: pill, to: x + moving.level * width, height: moving.ripple, phase: moving.phase)
+            } else {
+                water = NSBezierPath(rect: NSRect(x: x, y: pill.minY, width: filled, height: pill.height))
+            }
+            paint(full, pill, within: [water, shape])
+            paint(rest, pill, within: [Self.outside(of: water, in: pill), shape])
+        }
+
+        /// Draws what lies within all of the shapes.
+        private func paint(_ paint: Paint, _ pill: NSRect, within shapes: [NSBezierPath]) {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            shapes.forEach { $0.addClip() }
             // Without a line fragment the origin is the baseline itself. draw(at:) starts
             // from the corner of the line, which it rounds, and set the name half a point high.
-            let baseline = NSRect(x: x + ((width - nameWidth) / 2).rounded(), y: StatusGlyph.nameBaseline, width: 0, height: 0)
-
-            StatusGlyph.clipped(to: parts.slice, of: rect) {
-                if let nameOnFill {
-                    fill.setFill()
-                    parts.slice.fill()
-                    nameOnFill.draw(with: baseline, options: [])
+            let baseline = NSRect(x: pill.minX + ((width - nameWidth) / 2).rounded(), y: StatusGlyph.nameBaseline, width: 0, height: 0)
+            func fill() {
+                if let colour = paint.fill {
+                    colour.setFill()
+                    pill.fill(using: .sourceOver)
                 } else {
-                    // In a layer of its own, so that the name is erased from the fill and
-                    // never from what is behind it. NSImage sees to that when it draws itself,
-                    // but its representation does not, and the system draws the menu bar.
-                    StatusGlyph.layer(alpha: 1) { context in
-                        fill.setFill()
-                        parts.slice.fill()
-                        context.setBlendMode(.destinationOut)
-                        name.draw(with: baseline, options: [])
-                    }
+                    StatusGlyph.outline(of: pill, color: ink.withAlphaComponent(StatusGlyph.outlineStrength))
                 }
             }
-            StatusGlyph.clipped(to: parts.remainder, of: rect) {
-                if let ground {
-                    ground.setFill()
-                    parts.remainder.fill()
-                } else {
-                    StatusGlyph.outline(of: rect, color: ink.withAlphaComponent(StatusGlyph.outlineStrength))
-                }
+            if let name = paint.name {
+                fill()
                 name.draw(with: baseline, options: [])
-            }
-            if let pace = meter.pace {
-                // Where an even pace would have left the level. At either end of a window
-                // the edge of the image would cut the dot, so it stops with its edge there.
-                let radius = StatusGlyph.dotSize / 2
-                let centre = x + min(width - radius, max(radius, width * pace))
-                ink.setFill()
-                NSBezierPath(ovalIn: NSRect(x: centre - radius, y: 0, width: StatusGlyph.dotSize, height: StatusGlyph.dotSize)).fill()
+            } else {
+                // In a layer of its own, so that the name is erased from the fill and never
+                // from what is behind it. NSImage sees to that when it draws itself, but its
+                // representation does not, and the system draws the menu bar.
+                StatusGlyph.layer(alpha: 1) { context in
+                    fill()
+                    context.setBlendMode(.destinationOut)
+                    name.draw(with: baseline, options: [])
+                }
             }
         }
-    }
 
-    /// Draws within one part of a pill, whose outer corners are round.
-    private static func clipped(to part: NSRect, of pill: NSRect, _ drawing: () -> Void) {
-        guard part.width > 0 else { return }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSBezierPath(rect: part).addClip()
-        NSBezierPath(roundedRect: pill, xRadius: pillRadius, yRadius: pillRadius).addClip()
-        drawing()
+        private static func outside(of shape: NSBezierPath, in pill: NSRect) -> NSBezierPath {
+            let path = NSBezierPath(rect: pill.insetBy(dx: -4, dy: -4))
+            path.append(shape)
+            path.windingRule = .evenOdd
+            return path
+        }
     }
 
     /// The edge of a pill where it is empty, all of it inside the pill.

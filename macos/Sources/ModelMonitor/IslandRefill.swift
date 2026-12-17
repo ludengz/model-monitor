@@ -262,14 +262,13 @@ struct IslandRefill {
 
         // Around the pill: above its left end, where the round end of the island leaves
         // room for it, below its right end, and above.
-        let places: [(x: CGFloat, y: CGFloat, size: CGFloat)] = [(0.5, 3.75, 5.5), (pill.width + 2.75, -14.25, 4.5), (pill.width * 0.71, 4.75, 3.5)]
+        let places: [(x: CGFloat, y: CGFloat, size: CGFloat)] = [(0.5, 2.75, 5.5), (pill.width + 2.75, -15.25, 4.5), (pill.width * 0.71, 3.75, 3.5)]
         for (burst, place) in zip(frame.bursts, places) where burst.strength > 0 {
             drawStar(at: NSPoint(x: pill.minX + place.x, y: pill.maxY + place.y), size: place.size * burst.scale, turn: burst.turn, strength: burst.strength)
         }
     }
 
     private static let amplitude: CGFloat = 1.5
-    private static let wavelength: CGFloat = 16
 
     /// Where the edge of the potion is, in the middle of its waves.
     private func front(_ frame: RefillTimeline.Frame, in pill: NSRect) -> CGFloat {
@@ -283,18 +282,7 @@ struct IslandRefill {
     /// The potion from the left end of the pill up to x. Its edge is a wave that rolls up
     /// one wavelength for each whole phase. nil: a straight edge.
     private func potion(in pill: NSRect, to x: CGFloat, phase: Double?) -> NSBezierPath {
-        let left = pill.minX - 1
-        guard let phase else { return NSBezierPath(rect: NSRect(x: left, y: pill.minY, width: max(0, x - left), height: pill.height)) }
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: left, y: pill.maxY))
-        for step in 0...Int(pill.height) * 2 {
-            let down = CGFloat(step) / 2
-            let angle = 2 * CGFloat.pi * (down / Self.wavelength + CGFloat(phase.truncatingRemainder(dividingBy: 1)))
-            path.line(to: NSPoint(x: max(left, x + Self.amplitude * sin(angle)), y: pill.maxY - down))
-        }
-        path.line(to: NSPoint(x: left, y: pill.minY))
-        path.close()
-        return path
+        Wave.fill(of: pill, to: x, height: phase == nil ? 0 : Self.amplitude, phase: phase ?? 0)
     }
 
     private func drawGlow(_ frame: RefillTimeline.Frame, around shape: NSBezierPath, in context: CGContext) {

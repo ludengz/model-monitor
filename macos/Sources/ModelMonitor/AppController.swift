@@ -58,6 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let usageMenu = UsageMenu()
     private let notifier: Notifier
     private let island = IslandPanel()
+    private let water = PillWater()
     private var statusItem: NSStatusItem!
     private var engine: UsageEngine?
     private var client: SnapshotClient!
@@ -180,6 +181,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        water.stop()
         island.stop()
         supervisor?.stop()
     }
@@ -253,6 +255,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let dark = Palette.isDark(button.effectiveAppearance)
         guard let view = currentView() else {
             if drawn != nil || drawnDark == nil {
+                water.stop()
                 button.image = StatusGlyph.brand()
                 button.toolTip = setupProblem ?? "Model Monitor"
             }
@@ -264,7 +267,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         if content != drawn || dark != drawnDark {
             drawn = content
             drawnDark = dark
-            button.image = StatusGlyph.image(for: content, appearance: button.effectiveAppearance)
+            // The water in a pill runs to a new level; anything else is there at once.
+            water.show(content) { [weak button] water in
+                guard let button else { return }
+                button.image = StatusGlyph.image(for: content, appearance: button.effectiveAppearance, water: water)
+            }
         }
         let problem = setupProblem ?? supervisor?.problem
         let tooltip = view.groups.isEmpty ? (problem ?? view.status.tooltip) : view.status.tooltip

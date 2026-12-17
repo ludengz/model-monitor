@@ -48,7 +48,7 @@ test("the menu bar shows what the tray model chose, with its pace mark", () => {
   assert.equal(meter.text, "70");
   assert.equal(meter.tone, "warn");
   assert.ok(Math.abs(meter.pace - 0.8) < 0.001);
-  assert.equal(view.status.spoken, "Codex 7D 70% left, ahead of pace");
+  assert.equal(view.status.spoken, "Codex 7D 70% left, 10% less than an even pace");
   assert.deepEqual(view.pinned, []);
   assert.deepEqual(view.groups.map(group => [group.name, group.items.map(item => item.id)]), [
     ["Claude", ["claude.weekly"]],
@@ -96,8 +96,8 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
   assert.deepEqual(meters(view), [["60", "calm"], ["70", "warn"]]);
   // Two levels cannot be told apart by themselves, so each is captioned.
   assert.deepEqual(view.status.meters.map(meter => meter.caption), ["Claude", "Codex"]);
-  // A pill is filled with what is left, and its pace dot is where an even pace would
-  // have left the level: 70% of Codex is left, and 80% of its window.
+  // A pill is filled with what is left, and the pace is where an even one would have left
+  // the level: 70% of Codex is left, and 80% of its window.
   assert.ok(Math.abs(view.status.meters[0].pace - 0.3) < 0.001);
   assert.ok(Math.abs(view.status.meters[1].pace - 0.8) < 0.001);
   assert.ok(Math.abs(view.status.meters[1].fraction - 0.7) < 0.001);
@@ -108,7 +108,7 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
     ["codex.fiveHour", false, false],
     ["codex.weekly", true, true],
   ]);
-  assert.equal(view.status.spoken, "Claude 7D 60% left; Codex 7D 70% left, ahead of pace");
+  assert.equal(view.status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace");
   // Both readings lead the tooltip, then every provider once, all in the terms of the pills.
   const lines = view.status.tooltip.split("\n");
   assert.equal(lines[0], "Claude 7D 60% left");
@@ -133,11 +133,11 @@ test("one choice decides whether the menu bar and the menu count what is left or
   };
   const left = {
     remaining: true, meter: ["70", 0.7, 0.8, true], row: ["70%", 0.7, 0.8],
-    tooltip: "Codex: 5H 88% left · 7D 70% left", spoken: "Codex 7D 70% left, ahead of pace",
+    tooltip: "Codex: 5H 88% left · 7D 70% left", spoken: "Codex 7D 70% left, 10% less than an even pace",
   };
   const used = {
     remaining: false, meter: ["30", 0.3, 0.2, false], row: ["30%", 0.3, 0.2],
-    tooltip: "Codex: 5H 12% · 7D 30%", spoken: "Codex 7D 30% used, ahead of pace",
+    tooltip: "Codex: 5H 12% · 7D 30%", spoken: "Codex 7D 30% used, 10% more than an even pace",
   };
   // The number Automatic shows and the pill of a pinned limit alike.
   assert.deepEqual(read(), left);
@@ -270,6 +270,24 @@ test("until one is chosen, the number, the bar and the pace mark all count down"
   assert.ok(Math.abs(item.fraction - 0.6) < 0.001);
   assert.ok(Math.abs(item.pace - 0.3) < 0.001);
   assert.match(item.spoken, /^Claude weekly, 60 percent left, resets in /);
+});
+
+test("the reading says how far it is from an even pace", () => {
+  const spoken = (used, elapsed, remaining = true) => {
+    const { storage } = hostStore();
+    menubar.setRemaining(storage, remaining);
+    const text = snapshotText({ claude: provider({ weekly: usageWindow(used, elapsed, 7 * DAY) }) });
+    return menubar.view(text, true, storage, NOW).status.spoken;
+  };
+  // The two limits of the design.
+  assert.equal(spoken(74, 0.6), "Claude 7D 26% left, 14% less than an even pace");
+  assert.equal(spoken(40, 0.6), "Claude 7D 60% left, 20% more than an even pace");
+  // Counted the other way the same limits are the other side of it.
+  assert.equal(spoken(74, 0.6, false), "Claude 7D 74% used, 14% more than an even pace");
+  assert.equal(spoken(40, 0.6, false), "Claude 7D 40% used, 20% less than an even pace");
+  assert.equal(spoken(60, 0.6), "Claude 7D 40% left, on an even pace");
+  // Too early in the window there is no pace to compare with.
+  assert.equal(spoken(3, 0.01), "Claude 7D 97% left");
 });
 
 test("a window too young to forecast has no pace mark", () => {

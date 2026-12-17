@@ -49,7 +49,7 @@ final class UsageEngineTests: XCTestCase {
         // What is left, until the other is chosen.
         XCTAssertTrue(meter.remaining)
         XCTAssertTrue(view.remaining)
-        XCTAssertEqual(view.status.spoken, "Codex 7D 70% left, ahead of pace")
+        XCTAssertEqual(view.status.spoken, "Codex 7D 70% left, 10% less than an even pace")
         XCTAssertEqual(view.pinned, [])
         XCTAssertEqual(view.groups.map(\.name), ["Claude", "Codex"])
         XCTAssertEqual(view.groups[1].items.map(\.id), ["codex.fiveHour", "codex.weekly"])
@@ -95,7 +95,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().status.meters.map(\.text), ["60", "70"])
         XCTAssertEqual(try view().status.meters.map(\.tone), [.calm, .warn])
         XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex"])
-        XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left; Codex 7D 70% left, ahead of pace")
+        XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace")
         XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true,"island":true}"#)
 
         // A third stands beside them.

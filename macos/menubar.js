@@ -38,6 +38,16 @@
       : { fraction: used, pace: even };
   }
 
+  // How far a limit is from an even pace, in the terms of the number before it. A pill
+  // says no more than that it is ahead of it.
+  function offPace(m, prefs) {
+    if (m.projected === null) return "";
+    const over = m.value - m.elapsed * 100;
+    const gap = Math.round(Math.abs(over));
+    if (!gap) return ", on an even pace";
+    return `, ${gap}% ${over > 0 === prefs.remaining ? "less" : "more"} than an even pace`;
+  }
+
   function item(m, shown, pinned, prefs, now, locale) {
     const forecast = model.shortForecast(m, now);
     const value = model.shownValue(m, prefs);
@@ -123,8 +133,7 @@
         // the level counts is part of it, because red is always the part that is used.
         meters: shown.map(({ state, m }) => ({ caption: caption(m), text: state.text, fraction: state.fraction, pace: level(m, prefs).pace, tone: m.tone, stale: m.stale, remaining: prefs.remaining })),
         tooltip,
-        // runsOutAt is set while usage is ahead of its pace, which the picture says in colour.
-        spoken: shown.map(({ m }) => `${m.name} ${model.percentText(m, prefs)}${prefs.remaining ? "" : " used"}${m.runsOutAt === null ? "" : ", ahead of pace"}`).join("; ") || "Waiting for usage data",
+        spoken: shown.map(({ m }) => `${m.name} ${model.percentText(m, prefs)}${prefs.remaining ? "" : " used"}${offPace(m, prefs)}`).join("; ") || "Waiting for usage data",
       },
       groups,
       // Lines under the limits that are not a choice: a provider's credit balance.
