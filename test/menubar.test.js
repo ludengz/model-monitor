@@ -43,7 +43,6 @@ test("the menu bar shows what the tray model chose, with its pace mark", () => {
   assert.equal(view.status.meters.length, 1);
   const [meter] = view.status.meters;
   assert.deepEqual([meter.text, meter.fraction, meter.tone], [expected.text, expected.fraction, expected.tone]);
-  assert.equal(view.status.tooltip, expected.tooltip);
   // Codex weekly is ahead of its pace (30% used a fifth of the way in), so it is the one at risk.
   assert.equal(meter.text, "70");
   assert.equal(meter.tone, "warn");
@@ -109,11 +108,6 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
     ["codex.weekly", true, true],
   ]);
   assert.equal(view.status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace");
-  // Both readings lead the tooltip, then every provider once, all in the terms of the pills.
-  const lines = view.status.tooltip.split("\n");
-  assert.equal(lines[0], "Claude 7D 60% left");
-  assert.match(lines[1], /^Codex 7D 70% left · Runs out in /);
-  assert.deepEqual(lines.slice(2), ["Claude: 7D 60% left", "Fable: 7D 47% left", "Codex: 5H 88% left · 7D 70% left"]);
   assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true, island: true });
 });
 
@@ -127,17 +121,16 @@ test("one choice decides whether the menu bar and the menu count what is left or
       remaining: view.remaining,
       meter: [meter.text, meter.fraction, Number(meter.pace.toFixed(3)), meter.remaining],
       row: [row.value, Number(row.fraction.toFixed(3)), Number(row.pace.toFixed(3))],
-      tooltip: view.status.tooltip.split("\n").at(-1),
       spoken: view.status.spoken,
     };
   };
   const left = {
     remaining: true, meter: ["70", 0.7, 0.8, true], row: ["70%", 0.7, 0.8],
-    tooltip: "Codex: 5H 88% left · 7D 70% left", spoken: "Codex 7D 70% left, 10% less than an even pace",
+    spoken: "Codex 7D 70% left, 10% less than an even pace",
   };
   const used = {
     remaining: false, meter: ["30", 0.3, 0.2, false], row: ["30%", 0.3, 0.2],
-    tooltip: "Codex: 5H 12% · 7D 30%", spoken: "Codex 7D 30% used, 10% more than an even pace",
+    spoken: "Codex 7D 30% used, 10% more than an even pace",
   };
   // The number Automatic shows and the pill of a pinned limit alike.
   assert.deepEqual(read(), left);
@@ -149,22 +142,6 @@ test("one choice decides whether the menu bar and the menu count what is left or
   assert.deepEqual(read(), used);
   menubar.setRemaining(storage, true);
   assert.deepEqual(read(), left);
-});
-
-test("the tooltip over pinned limits lists every provider, however long it is", () => {
-  // Windows cuts a tooltip at 127 characters; the menu bar has no such limit.
-  const { storage } = hostStore();
-  const text = snapshotText({
-    claude: provider({
-      fiveHour: usageWindow(38, 0.55, 5 * HOUR), weekly: usageWindow(66, 0.55, 7 * DAY),
-      fable: { fetchedAt: new Date(NOW).toISOString(), weekly: usageWindow(41, 0.55, 7 * DAY) },
-    }),
-    codex: provider({ fiveHour: usageWindow(12, 0.5, 5 * HOUR), weekly: usageWindow(30, 0.42, 7 * DAY) }),
-  });
-  menubar.togglePin(storage, "claude.weekly");
-  const { tooltip } = menubar.view(text, true, storage, NOW).status;
-  assert.ok(tooltip.length > 127);
-  assert.deepEqual(tooltip.split("\n").slice(1), ["Claude: 5H 62% left · 7D 34% left", "Fable: 7D 59% left", "Codex: 5H 88% left · 7D 70% left"]);
 });
 
 test("a pinned limit keeps its state when its reading is out of date", () => {
@@ -305,7 +282,6 @@ test("the view tells waiting, offline, empty and partial apart", () => {
   // Nothing to read yet: no meters, and the host draws its brand mark.
   assert.deepEqual(waiting.status.meters, []);
   assert.equal(waiting.status.spoken, "Waiting for usage data");
-  assert.match(waiting.status.tooltip, /Waiting for usage data/);
   assert.deepEqual(waiting.groups, []);
 
   // The bridge went away after a reading: the last values stay, marked stale.
@@ -363,7 +339,8 @@ test("the view survives the JSON boundary the host reads it through", () => {
   const { storage } = hostStore();
   const view = JSON.parse(menubar.viewJson(WEEKLY, true, storage, NOW));
   assert.deepEqual(view, JSON.parse(JSON.stringify(menubar.view(WEEKLY, true, storage, NOW))));
-  assert.deepEqual(Object.keys(view.status).sort(), ["meters", "spoken", "tooltip"]);
+  // Nothing for a tooltip: the item in the menu bar has none.
+  assert.deepEqual(Object.keys(view.status).sort(), ["meters", "spoken"]);
   assert.deepEqual(Object.keys(view.status.meters[0]).sort(), ["caption", "fraction", "pace", "remaining", "stale", "text", "tone"]);
   for (const item of view.groups.flatMap(group => group.items)) {
     assert.deepEqual(Object.keys(item).sort(), [

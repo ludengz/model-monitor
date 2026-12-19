@@ -83,7 +83,7 @@
       .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     // Before the first reading the one state names no limit, and nothing is shown.
     const shown = states.map(state => ({ state, m: list.find(m => m.id === state.id) })).filter(({ m }) => m);
-    return { list, pinned, states, shown };
+    return { list, pinned, shown };
   }
 
   // The name in the pill of a pinned limit: its provider, or whatever tells it from the
@@ -108,14 +108,12 @@
     const prefs = readPrefs(storage);
     const rows = model.rows(snapshot, now, online);
     const choice = chosen(rows, prefs, now);
-    const { list, pinned, states, shown } = choice;
+    const { list, pinned, shown } = choice;
     const shownIds = shown.map(({ m }) => m.id);
     // The limit the menu bar chose by itself is a bare number, and the menu marks which
     // one it is.
     const caption = m => (pinned.length ? pillName(m, shown) : "");
     const first = shown[0]?.m;
-    // Each state's tooltip opens with its own reading, then lists every provider.
-    const tooltip = [...states.map(state => state.tooltip.split("\n")[0]), ...states[0].tooltip.split("\n").slice(1)].join("\n");
     const groups = rows
       .map(row => ({
         key: row.key,
@@ -132,7 +130,6 @@
         // out of date keeps its tone: the host fades the picture it already had. Which way
         // the level counts is part of it, because red is always the part that is used.
         meters: shown.map(({ state, m }) => ({ caption: caption(m), text: state.text, fraction: state.fraction, pace: level(m, prefs).pace, tone: m.tone, stale: m.stale, remaining: prefs.remaining })),
-        tooltip,
         spoken: shown.map(({ m }) => `${m.name} ${model.percentText(m, prefs)}${prefs.remaining ? "" : " used"}${offPace(m, prefs)}`).join("; ") || "Waiting for usage data",
       },
       groups,

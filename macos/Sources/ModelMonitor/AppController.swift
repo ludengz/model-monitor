@@ -257,8 +257,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             if drawn != nil || drawnDark == nil {
                 water.stop()
                 button.image = StatusGlyph.brand()
-                button.toolTip = setupProblem ?? "Model Monitor"
             }
+            // No view to carry the reason, and the button has no tooltip: the menu says it.
+            if let setupProblem { usageMenu.apply(problem: setupProblem) }
             drawn = nil
             drawnDark = dark
             return
@@ -274,8 +275,6 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
         }
         let problem = setupProblem ?? supervisor?.problem
-        let tooltip = view.groups.isEmpty ? (problem ?? view.status.tooltip) : view.status.tooltip
-        if button.toolTip != tooltip { button.toolTip = tooltip }
         let value = StatusItemAccessibility.value(view.status)
         if value != drawnValue {
             drawnValue = value

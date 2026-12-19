@@ -224,6 +224,24 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(usage.menu.items.compactMap { $0.view as? LimitRowView }.allSatisfy(\.content.item.stale))
     }
 
+    func testAnAppThatCannotReadUsageSaysWhyInItsMenu() {
+        // The menu is the only place for it: the item in the menu bar has no tooltip.
+        let usage = UsageMenu()
+        usage.apply(problem: "Model Monitor is incomplete. Build it again.")
+        XCTAssertEqual(titles(usage.menu), ["Model Monitor is incomplete. Build it again.", "---", "Quit Model Monitor"])
+        XCTAssertEqual(usage.menu.items.map(\.isEnabled), [false, false, true])
+
+        // Said again, it is the same menu, item for item.
+        let quit = usage.menu.items[2]
+        usage.apply(problem: "Model Monitor is incomplete. Build it again.")
+        XCTAssertTrue(usage.menu.items[2] === quit)
+
+        // A view takes the menu back.
+        usage.apply(view(snapshot()), extras: .init(problem: nil, loginItem: nil))
+        XCTAssertEqual(titles(usage.menu).first, UsageMenu.chooserTitle)
+        XCTAssertEqual(titles(usage.menu).last, "Quit Model Monitor")
+    }
+
     /// Codex with a credit balance, which is all the bridge publishes about credits.
     private func creditsSnapshot(balance: Double? = 66_279) -> String {
         var codex: [String: Any] = ["status": "ok", "fetchedAt": ISO8601DateFormatter().string(from: now), "weekly": window(20, elapsed: 0.5, days: 7)]
@@ -328,8 +346,8 @@ final class StatusGlyphTests: XCTestCase {
     func testTheItemKeepsOneNameWhateverItReads() {
         // A menu bar manager knew the item as "<app>:<accessibility name>". With the reading
         // in the name, each new percentage was a new item to arrange, and it ended up hidden.
-        let low = MenuBarView.Status(meters: [.init(text: "59", fraction: 0.59, pace: 0.7, tone: .calm)], tooltip: "", spoken: "Fable 7D 59% used")
-        let high = MenuBarView.Status(meters: [.init(text: "91", fraction: 0.91, pace: 0.7, tone: .critical)], tooltip: "", spoken: "Claude 7D 91% used")
+        let low = MenuBarView.Status(meters: [.init(text: "59", fraction: 0.59, pace: 0.7, tone: .calm)], spoken: "Fable 7D 59% used")
+        let high = MenuBarView.Status(meters: [.init(text: "91", fraction: 0.91, pace: 0.7, tone: .critical)], spoken: "Claude 7D 91% used")
         XCTAssertEqual(StatusItemAccessibility.label, "Model Monitor")
         XCTAssertEqual(StatusItemAccessibility.value(low), "Fable 7D 59% used")
         XCTAssertEqual(StatusItemAccessibility.value(high), "Claude 7D 91% used")
@@ -664,7 +682,7 @@ final class StatusGlyphTests: XCTestCase {
             .init(MenuBarView.Status(meters: [
                 .init(caption: "Claude", text: "40", fraction: 0.4, pace: pace, tone: .calm),
                 .init(caption: "Fable", text: "53", fraction: 0.53, pace: 0.5, tone: .calm),
-            ], tooltip: "", spoken: ""))
+            ], spoken: ""))
         }
         // A pill does not show its pace, only that the limit is ahead of it.
         XCTAssertEqual(content(pace: 0.1), content(pace: 0.43))

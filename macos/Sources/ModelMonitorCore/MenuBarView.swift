@@ -37,12 +37,10 @@ public struct MenuBarView: Decodable, Equatable {
         /// Left to right: one meter, or one for each pinned limit; none before the first
         /// reading.
         public var meters: [Meter]
-        public var tooltip: String
         public var spoken: String
 
-        public init(meters: [Meter], tooltip: String, spoken: String) {
+        public init(meters: [Meter], spoken: String) {
             self.meters = meters
-            self.tooltip = tooltip
             self.spoken = spoken
         }
     }

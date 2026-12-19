@@ -100,6 +100,26 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         return true
     }
 
+    /// The whole menu of an app that cannot read usage at all: why, and a way out.
+    func apply(problem: String) {
+        let arrangement = "problem|\(problem)"
+        if arrangement == layout { return }
+        layout = arrangement
+        view = nil
+        menu.removeAllItems()
+        rows = []
+        noteItems = []
+        let item = NSMenuItem(title: problem, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        menu.addItem(item)
+        menu.addItem(.separator())
+        menu.addItem(Self.quitItem())
+    }
+
+    private static func quitItem() -> NSMenuItem {
+        NSMenuItem(title: "Quit Model Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
     /// The line that stands in for missing readings.
     private func message(for view: MenuBarView, _ extras: Extras) -> String? {
         switch view.state {
@@ -158,8 +178,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         if extras.loginItem != nil { menu.addItem(loginItem) }
-        let quit = NSMenuItem(title: "Quit Model Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
+        menu.addItem(Self.quitItem())
     }
 
     // MARK: Actions
