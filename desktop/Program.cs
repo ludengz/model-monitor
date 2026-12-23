@@ -240,6 +240,10 @@ internal sealed class MonitorWindow : Form
         TopMost = true;
         BackColor = Color.Black;
         Controls.Add(web);
+        // Place() sizes the window for its display. Left to itself, WinForms answers a
+        // move to a display with another DPI by restoring the size it remembers: started
+        // while the Y70 was away, the card came back at the default 300 x 300.
+        DpiChanged += (_, e) => e.Cancel = true;
         try { if (File.Exists(settingsFile)) settings = JsonSerializer.Deserialize<WindowSettings>(File.ReadAllText(settingsFile)) ?? new(); }
         catch (Exception e) { Program.Log("Settings unreadable: " + e.GetType().Name); }
         // --monitor off starts without the card; any other value picks its display.

@@ -14,11 +14,13 @@ internal static class Placement
 
     internal static int CompactHeight(int width) => (int)Math.Clamp(Math.Round(width * 0.47), 280, 520);
 
+    // Restores a saved placement: its left and bottom edges, at the size this display
+    // calls for. The card cannot be resized by hand, so a saved size that differs is
+    // left over from another display mode or an older layout, never a choice to keep.
     internal static Rectangle Compact(Rectangle saved, Rectangle screen)
     {
-        var width = Math.Clamp(saved.Width, 1, screen.Width);
-        var height = Math.Min(CompactHeight(width), screen.Height);
-        return Clamp(new Rectangle(saved.X, saved.Bottom - height, width, height), screen);
+        var size = Default(screen).Size;
+        return Clamp(new Rectangle(new Point(saved.X, saved.Bottom - size.Height), size), screen);
     }
 
     internal static Rectangle Clamp(Rectangle desired, Rectangle screen)
