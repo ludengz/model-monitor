@@ -72,8 +72,8 @@ enum Preview {
         func number(_ text: String, _ fraction: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false) -> StatusGlyph.Content {
             .init([.init(text: text, fraction: fraction, pace: pace, tone: tone, stale: stale)])
         }
-        func pill(_ name: String, _ level: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
-            .init(caption: name, text: "", fraction: level, pace: pace, tone: tone, stale: stale, remaining: remaining)
+        func tile(_ letter: String, _ level: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
+            .init(caption: letter, text: "", fraction: level, pace: pace, tone: tone, stale: stale, remaining: remaining)
         }
         let states: [StatusGlyph.Content] = [
             .init([]),
@@ -87,18 +87,21 @@ enum Preview {
             // Pinned limits: one short of its pace and one with some to spare, both with some
             // to spare (a template), both on their pace, one nearly used up, three, out of
             // date, and one alone that is too young for a pace.
-            .init([pill("Claude", 0.26, 0.40, .warn), pill("Fable", 0.70, 0.58, .calm)]),
-            .init([pill("Claude", 0.59, 0.40, .calm), pill("Fable", 0.70, 0.58, .calm)]),
-            .init([pill("Claude", 0.41, 0.40, .calm), pill("Fable", 0.57, 0.58, .calm)]),
-            .init([pill("5H", 0.07, 0.38, .critical), pill("7D", 0.60, 0.45, .calm)]),
-            .init([pill("Claude", 0.26, 0.40, .warn), pill("Fable", 0.70, 0.58, .calm), pill("Codex", 0.48, 0.50, .warn)]),
-            .init([pill("Claude", 0.26, 0.40, .warn, stale: true), pill("Fable", 0.70, 0.58, .calm, stale: true)]),
-            .init([pill("Claude", 0.98, nil, .calm)]),
+            .init([tile("C", 0.26, 0.40, .warn), tile("F", 0.70, 0.58, .calm)]),
+            .init([tile("C", 0.59, 0.40, .calm), tile("F", 0.70, 0.58, .calm)]),
+            .init([tile("C", 0.41, 0.40, .calm), tile("F", 0.57, 0.58, .calm)]),
+            .init([tile("5", 0.07, 0.38, .critical), tile("7", 0.60, 0.45, .calm)]),
+            .init([tile("C", 0.26, 0.40, .warn), tile("F", 0.70, 0.58, .calm), tile("X", 0.48, 0.50, .warn)]),
+            .init([tile("C", 0.26, 0.40, .warn, stale: true), tile("F", 0.70, 0.58, .calm, stale: true)]),
+            .init([tile("C", 0.98, nil, .calm)]),
+            // Two limits of one provider beside another's.
+            .init([tile("C", 0.62, 0.45, .calm), tile("X5", 0.88, 0.5, .calm), tile("X7", 0.70, 0.58, .calm)]),
             // The same limits counted as what is used.
-            .init([pill("Claude", 0.74, 0.60, .warn, remaining: false), pill("Fable", 0.30, 0.42, .calm, remaining: false)]),
-            .init([pill("5H", 0.93, 0.62, .critical, remaining: false), pill("7D", 0.40, 0.55, .calm, remaining: false)]),
+            .init([tile("C", 0.74, 0.60, .warn, remaining: false), tile("F", 0.30, 0.42, .calm, remaining: false)]),
+            .init([tile("5", 0.93, 0.62, .critical, remaining: false), tile("7", 0.40, 0.55, .calm, remaining: false)]),
         ]
-        let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) }
+        // The first pair once more, with the system set to increase contrast.
+        let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) } + [StatusGlyph.image(for: states[8], appearance: appearance, contrast: true)]
         let spacing: CGFloat = 16
         let width = images.reduce(spacing) { $0 + $1.size.width + spacing }
         let height: CGFloat = 24
@@ -114,30 +117,30 @@ enum Preview {
         }
     }
 
-    /// The water in two pills on its way to a new level, a column for each change: the first
+    /// The water in two tiles on its way to a new level, a column for each change: the first
     /// reading, more used, a reset, and the other way of counting. Time runs down the column.
     private static func water() -> Data? {
         guard let appearance = NSAppearance(named: .darkAqua) else { return nil }
         func content(_ claude: CGFloat, _ fable: CGFloat, remaining: Bool = true) -> StatusGlyph.Content {
             let pace: CGFloat = remaining ? 0.40 : 0.60
             return .init([
-                .init(caption: "Claude", text: "", fraction: claude, pace: pace, tone: .calm, remaining: remaining),
-                .init(caption: "Fable", text: "", fraction: fable, pace: pace, tone: .calm, remaining: remaining),
+                .init(caption: "C", text: "", fraction: claude, pace: pace, tone: .calm, remaining: remaining),
+                .init(caption: "F", text: "", fraction: fable, pace: pace, tone: .calm, remaining: remaining),
             ])
         }
         let columns: [([String: CGFloat], StatusGlyph.Content)] = [
-            ([:], content(0.26, 0.70)), (["Claude": 0.50, "Fable": 0.70], content(0.26, 0.70)),
-            (["Claude": 0.08, "Fable": 0.30], content(1, 1)), (["Claude": 0.26, "Fable": 0.70], content(0.74, 0.30, remaining: false)),
+            ([:], content(0.26, 0.70)), (["C": 0.50, "F": 0.70], content(0.26, 0.70)),
+            (["C": 0.08, "F": 0.30], content(1, 1)), (["C": 0.26, "F": 0.70], content(0.74, 0.30, remaining: false)),
         ]
-        let moments: [TimeInterval] = [0, 0.07, 0.15, 0.25, 0.4, 0.6, 0.9, 1.2, PillFlow.duration]
-        let cell = NSSize(width: 126, height: 30), scale: CGFloat = 6
+        let moments: [TimeInterval] = [0, 0.07, 0.15, 0.25, 0.4, 0.6, 0.9, 1.2, TileFlow.duration]
+        let cell = NSSize(width: 52, height: 30), scale: CGFloat = 8
         let size = NSSize(width: cell.width * CGFloat(columns.count), height: cell.height * CGFloat(moments.count))
         return Bitmap.png(pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), scale: scale, appearance: appearance) {
             Palette.color(0x8e5324).setFill()
             NSRect(origin: .zero, size: size).fill()
             for (column, (levels, content)) in columns.enumerated() {
                 for (row, moment) in moments.enumerated() {
-                    let image = StatusGlyph.image(for: content, appearance: appearance, water: PillFlow(from: levels, to: content)?.water(at: moment))
+                    let image = StatusGlyph.image(for: content, appearance: appearance, water: TileFlow(from: levels, to: content)?.water(at: moment))
                     drawStatus(image, at: NSPoint(x: CGFloat(column) * cell.width + 10, y: size.height - CGFloat(row + 1) * cell.height + 4), appearance: appearance, scale: scale)
                 }
             }

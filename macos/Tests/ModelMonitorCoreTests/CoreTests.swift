@@ -94,14 +94,14 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().pinned, ["codex.weekly", "claude.weekly"])
         XCTAssertEqual(try view().status.meters.map(\.text), ["60", "70"])
         XCTAssertEqual(try view().status.meters.map(\.tone), [.calm, .warn])
-        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex"])
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["C", "X"])
         XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace")
         XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true,"island":true}"#)
 
         // A third stands beside them.
         engine.togglePin("codex.fiveHour", shown: try view().pinned)
         XCTAssertEqual(try view().pinned, ["codex.weekly", "claude.weekly", "codex.fiveHour"])
-        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude", "Codex 5H", "Codex 7D"])
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["C", "X5", "X7"])
         // The pins on screen cross the boundary as an array. Counted from the one Codex
         // limit, the new pin joins it; counted from the stored three, it would unpin.
         engine.togglePin("codex.weekly", shown: ["codex.fiveHour"])
@@ -109,16 +109,16 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().pinned, ["codex.fiveHour", "codex.weekly"])
         XCTAssertEqual(try view().status.meters.map(\.text), ["88", "70"])
         // Two limits of one provider are told apart by their periods.
-        XCTAssertEqual(try view().status.meters.map(\.caption), ["5H", "7D"])
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["5", "7"])
 
         engine.unpinAll()
         XCTAssertEqual(try view().pinned, [])
         XCTAssertEqual(try view().status.meters.map(\.text), ["70"])
         XCTAssertEqual(try view().status.meters.map(\.caption), [""])
 
-        // One pinned limit keeps its name, so that it is drawn as the pill it was in a pair.
+        // One pinned limit keeps its letter, so that it is drawn as the tile it was in a pair.
         engine.togglePin("claude.weekly")
-        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude"])
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["C"])
     }
 
     func testAnAlertIsHandedOverOnce() throws {
@@ -176,17 +176,19 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view([meter("12345"), meter("8", pace: "null")].joined(separator: ",")).status.meters.map(\.text), ["8"])
         // The item has room for three.
         XCTAssertEqual(try view(["1", "2", "3", "4"].map { meter($0) }.joined(separator: ",")).status.meters.map(\.text), ["1", "2", "3"])
-        // A caption is a short plain name. Anything else is left out, and the number stays.
-        let captioned = try view([meter("40", caption: "Claude"), meter("53", caption: "7D")].joined(separator: ",")).status.meters
-        XCTAssertEqual(captioned.map(\.caption), ["Claude", "7D"])
-        for odd in ["A caption far too long", "Fable\\n7D", "<b>", "Clàude"] {
+        // A caption is a letter or two. Anything else is left out, and the number stays.
+        let captioned = try view([meter("40", caption: "C"), meter("53", caption: "X7")].joined(separator: ",")).status.meters
+        XCTAssertEqual(captioned.map(\.caption), ["C", "X7"])
+        for odd in ["Claude", "\\n7", "<", "à"] {
             let meters = try view(meter("40", caption: odd)).status.meters
             XCTAssertEqual(meters.map(\.caption), [""], odd)
             XCTAssertEqual(meters.map(\.text), ["40"], odd)
         }
-        // The refill on the island is drawn with the same kind of name, up to a full pill.
+        // The refill on the island has a short plain name, and goes up to a full pill.
         XCTAssertEqual(try view("", sample: #"{"name":"Claude","level":7}"#).sample, Refill(name: "Claude", level: 1))
-        XCTAssertNil(try view("", sample: #"{"name":"<b>","level":1}"#).sample)
+        for odd in ["<b>", "A name far too long", "Clàude"] {
+            XCTAssertNil(try view("", sample: #"{"name":"\#(odd)","level":1}"#).sample, odd)
+        }
         XCTAssertNil(try view("").sample)
     }
 

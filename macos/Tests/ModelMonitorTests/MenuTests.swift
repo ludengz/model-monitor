@@ -138,12 +138,12 @@ final class MenuTests: XCTestCase {
 
         // The status item draws them in the menu's order, and reads both out.
         let content = StatusGlyph.Content(pair.status)
-        XCTAssertEqual(content.meters.map(\.text), ["40", "30"])
-        XCTAssertEqual(content.meters.map(\.fraction), [0.4, 0.3])
+        XCTAssertEqual(pair.status.meters.map(\.text), ["40", "30"])
+        // 40% and 30% of 18 pt, to the point.
+        XCTAssertEqual(content.meters.map(\.fraction), [7.0 / 18, 5.0 / 18])
         XCTAssertEqual(content.meters.map(\.remaining), [false, false])
-        XCTAssertEqual(content.meters.map(\.tone), [.calm, .warn])
-        // Each pill holds the name that tells it from the other.
-        XCTAssertEqual(content.meters.map(\.caption), ["Claude", "Codex"])
+        // Each tile holds the letter that tells it from the other.
+        XCTAssertEqual(content.meters.map(\.caption), ["C", "X"])
         XCTAssertEqual(StatusItemAccessibility.value(pair.status), "Claude 7D 40% used, 30% less than an even pace; Codex 7D 30% used, 10% more than an even pace")
         // The item keeps its name, so a menu bar manager still knows it as the same item.
         XCTAssertEqual(StatusItemAccessibility.label, "Model Monitor")
@@ -153,7 +153,7 @@ final class MenuTests: XCTestCase {
         let three = view(snapshot())
         usage.apply(three, extras: .init(problem: nil, loginItem: false))
         XCTAssertEqual(rows.map(\.content.item.pinned), [true, true, true])
-        XCTAssertEqual(StatusGlyph.Content(three.status).meters.map(\.caption), ["Claude", "Codex 5H", "Codex 7D"])
+        XCTAssertEqual(StatusGlyph.Content(three.status).meters.map(\.caption), ["C", "X5", "X7"])
     }
 
     func testNewReadingsUpdateTheRowsInPlace() {
@@ -375,13 +375,13 @@ final class StatusGlyphTests: XCTestCase {
         StatusGlyph.image(for: .init([meter(text, tone, fraction: fraction, pace: pace, stale: stale)]), appearance: dark)
     }
 
-    /// The pill of a pinned limit. Its number is not drawn, so none is asked for.
-    private func pill(_ caption: String, _ fraction: CGFloat, _ tone: MenuBarView.Tone = .calm, pace: CGFloat? = nil, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
+    /// The tile of a pinned limit. Its number is not drawn, so none is asked for.
+    private func tile(_ caption: String, _ fraction: CGFloat, _ tone: MenuBarView.Tone = .calm, pace: CGFloat? = nil, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
         meter("50", tone, fraction: fraction, pace: pace, caption: caption, stale: stale, remaining: remaining)
     }
 
-    private func pills(_ meters: StatusGlyph.Meter..., appearance: NSAppearance? = nil) -> NSImage {
-        StatusGlyph.image(for: .init(meters), appearance: appearance ?? dark)
+    private func tiles(_ meters: StatusGlyph.Meter..., appearance: NSAppearance? = nil, contrast: Bool = false) -> NSImage {
+        StatusGlyph.image(for: .init(meters), appearance: appearance ?? dark, contrast: contrast)
     }
 
     func testOnlyAWarningCarriesColour() {
@@ -393,18 +393,18 @@ final class StatusGlyphTests: XCTestCase {
         XCTAssertTrue(StatusGlyph.image(for: .init([]), appearance: dark).isTemplate)
         XCTAssertFalse(image("66", .warn).isTemplate)
         XCTAssertFalse(image("91", .critical).isTemplate)
-        // Pills are one image: tinted by the menu bar while none is short of its pace, and
+        // Tiles are one image: tinted by the menu bar while none is short of its pace, and
         // drawn in colour as soon as one is. One that is out of date keeps the colour it had.
-        XCTAssertTrue(pills(pill("Claude", 0.6, pace: 0.4), pill("Fable", 0.5, stale: true)).isTemplate)
-        XCTAssertFalse(pills(pill("Claude", 0.6, pace: 0.4), pill("Fable", 0.3, pace: 0.4)).isTemplate)
-        XCTAssertFalse(pills(pill("5H", 0.07, .critical), pill("7D", 0.3)).isTemplate)
-        XCTAssertFalse(pills(pill("Claude", 0.3, pace: 0.4, stale: true)).isTemplate)
+        XCTAssertTrue(tiles(tile("C", 0.6, pace: 0.4), tile("F", 0.5, stale: true)).isTemplate)
+        XCTAssertFalse(tiles(tile("C", 0.6, pace: 0.4), tile("F", 0.3, pace: 0.4)).isTemplate)
+        XCTAssertFalse(tiles(tile("5", 0.07, .critical), tile("7", 0.3)).isTemplate)
+        XCTAssertFalse(tiles(tile("C", 0.3, pace: 0.4, stale: true)).isTemplate)
         // Counting up, short of the pace is above it.
-        XCTAssertFalse(pills(pill("Claude", 0.6, pace: 0.4, remaining: false)).isTemplate)
-        XCTAssertTrue(pills(pill("Claude", 0.3, pace: 0.4, remaining: false)).isTemplate)
-        // Three quarters used within the pace is a warning elsewhere. In a pill amber says
+        XCTAssertFalse(tiles(tile("C", 0.6, pace: 0.4, remaining: false)).isTemplate)
+        XCTAssertTrue(tiles(tile("C", 0.3, pace: 0.4, remaining: false)).isTemplate)
+        // Three quarters used within the pace is a warning elsewhere. In a tile amber says
         // one thing, that the limit is used too fast.
-        XCTAssertTrue(pills(pill("Claude", 0.2, .warn, pace: 0.1)).isTemplate)
+        XCTAssertTrue(tiles(tile("C", 0.2, .warn, pace: 0.1)).isTemplate)
     }
 
     func testTheItemStaysAsNarrowAsAnIcon() {
@@ -416,147 +416,177 @@ final class StatusGlyphTests: XCTestCase {
         XCTAssertEqual(StatusGlyph.image(for: .init([]), appearance: dark).size, NSSize(width: 16, height: 18))
     }
 
-    func testPinnedLimitsArePillsOfOneSize() {
-        // 50 pt for "Claude" and 6 pt between two, as tall as the menu bar lets an item be.
-        XCTAssertEqual(pills(pill("Claude", 0.34)).size, NSSize(width: 50, height: 22))
-        XCTAssertEqual(pills(pill("Claude", 0.34), pill("Fable", 0.59)).size, NSSize(width: 106, height: 22))
-        XCTAssertEqual(pills(pill("Claude", 0.34), pill("Fable", 0.59), pill("Codex", 0.7)).size, NSSize(width: 162, height: 22))
+    func testPinnedLimitsAreTilesOfOneSize() {
+        // 14 pt each and 4 pt between two, as tall as the menu bar lets an item be.
+        XCTAssertEqual(tiles(tile("C", 0.34)).size, NSSize(width: 14, height: 22))
+        XCTAssertEqual(tiles(tile("C", 0.34), tile("F", 0.59)).size, NSSize(width: 32, height: 22))
+        XCTAssertEqual(tiles(tile("C", 0.34), tile("F", 0.59), tile("X", 0.7)).size, NSSize(width: 50, height: 22))
         XCTAssertEqual(NSStatusBar.system.thickness, 22)
-        // No number is drawn, so no reading changes the width.
-        XCTAssertEqual(pills(pill("Claude", 0, .critical), pill("Fable", 1, pace: 0.5)).size, NSSize(width: 106, height: 22))
-        // A name of two characters takes the least a pill may be.
-        XCTAssertEqual(pills(pill("5H", 0.07, .critical), pill("7D", 0.34, pace: 0.5)).size, NSSize(width: 70, height: 22))
-        // The longest name sets the width of every pill, so that two levels compare by eye.
-        let long = pills(pill("Codex 5H", 0.5), pill("Kimi", 1)).size
-        XCTAssertEqual(long.width, long.width.rounded())
-        XCTAssertGreaterThan(long.width, 106)
-        XCTAssertEqual(alpha(bitmap(pills(pill("Codex 5H", 0.5), pill("Kimi", 1))), x: long.width - 2, y: 11), 1, accuracy: 0.02)
-        // The limit the menu bar chose by itself has no name and is still the number over
+        // Every letter there is fits, and no reading changes the width.
+        XCTAssertEqual(tiles(tile("5", 0, .critical), tile("7", 1, pace: 0.5)).size, NSSize(width: 32, height: 22))
+        // Two characters take a wider tile. The others keep their width: levels that rise
+        // compare by their height.
+        let wide = tiles(tile("C", 0.5), tile("X5", 0.5), tile("X7", 0.5)).size.width
+        XCTAssertEqual(wide, wide.rounded())
+        XCTAssertGreaterThan(wide, 60)
+        XCTAssertLessThan(wide, 72)
+        // The limit the menu bar chose by itself has no letter and is still the number over
         // its bar, as wide as an icon.
         XCTAssertEqual(image("40", .calm).size, NSSize(width: 17, height: 18))
     }
 
-    func testAPillIsFilledWithWhatIsLeftInsideAnOutline() {
-        // 59% of 50 pt is 29.5, filled to the whole point. The pill stands between 2 and
-        // 20 pt from the bottom. The rows sampled here are clear of the name.
-        let drawn = bitmap(pills(pill("Fable", 0.59), pill("Claude", 0.5)))
-        for y in [2.5, 4, 18, 19.5] as [CGFloat] {
-            XCTAssertEqual(alpha(drawn, x: 10, y: y), 1, accuracy: 0.02, "the fill at \(y)")
-            XCTAssertEqual(alpha(drawn, x: 29.5, y: y), 1, accuracy: 0.02, "the end of the fill at \(y)")
+    /// The parts of a tile in the menu bar's ink, over its ground of a quarter.
+    private let ground: CGFloat = 0.25
+    private let spare: CGFloat = 1 - 0.45 * 0.75
+
+    /// What is drawn at each whole point of a tile's height, from its lower edge, in a column
+    /// left of the letter and clear of the rim and the corners.
+    private func column(_ image: NSImage, x: CGFloat = 1.5) -> [CGFloat] {
+        let drawn = bitmap(image)
+        return stride(from: CGFloat(5), to: 17, by: 1).map { alpha(drawn, x: x, y: $0 + 0.5) }
+    }
+
+    private func assertColumn(_ image: NSImage, _ parts: [(CGFloat, ClosedRange<Int>)], _ message: String = "", line: UInt = #line) {
+        let drawn = column(image)
+        for (strength, points) in parts {
+            for point in points where (3..<15).contains(point) {
+                XCTAssertEqual(drawn[point - 3], strength, accuracy: 0.02, "\(message) point \(point)", line: line)
+            }
         }
-        XCTAssertEqual(alpha(drawn, x: 30, y: 4), 0, accuracy: 0.02, "past the fill the pill is clear")
-        XCTAssertEqual(alpha(drawn, x: 30, y: 18), 0, accuracy: 0.02, "past the fill the pill is clear")
-        // What is empty is an outline a point wide, inside the pill, in half the ink.
-        for (x, y) in [(33, 2), (33, 2.5), (33, 19), (33, 19.5), (49, 11), (49.5, 11)] as [(CGFloat, CGFloat)] {
-            XCTAssertEqual(alpha(drawn, x: x, y: y), 0.5, accuracy: 0.02, "the outline at \(x), \(y)")
+    }
+
+    func testATileIsFilledFromBelowInItsParts() {
+        // The two of the specification. C has 26% left where an even pace leaves 40%: water
+        // up to 5 of 18 points, and amber from there to 7. F has 60%: solid up to the pace,
+        // and lighter from 7 to 11.
+        assertColumn(tiles(tile("C", 0.26, pace: 0.40)), [(1, 0...6), (ground, 7...17)], "short")
+        assertColumn(tiles(tile("F", 0.60, pace: 0.40)), [(1, 0...6), (spare, 7...10), (ground, 11...17)], "to spare")
+        let short = bitmap(tiles(tile("C", 0.26, pace: 0.40)))
+        XCTAssertTrue(isColor(color(short, x: 1.5, y: 6.5), 0xffffff), "the last point of the water")
+        XCTAssertTrue(isColor(color(short, x: 1.5, y: 7.5), 0xff9f0a), "the first that is missing")
+        XCTAssertTrue(isColor(color(short, x: 1.5, y: 8.5), 0xff9f0a), "the last that is missing")
+        // On its pace, or too young for one, the water is one part.
+        assertColumn(tiles(tile("C", 0.41, pace: 0.40)), [(1, 0...6), (ground, 7...17)], "on its pace")
+        assertColumn(tiles(tile("C", 0.60)), [(1, 0...10), (ground, 11...17)], "without a pace")
+        // Counting up the lower of the two is solid as well: used too fast it is amber above
+        // the pace, and otherwise lighter up to where an even pace would be by now.
+        let fast = bitmap(tiles(tile("C", 0.74, pace: 0.60, remaining: false)))
+        XCTAssertTrue(isColor(color(fast, x: 1.5, y: 12.5), 0xffffff))
+        XCTAssertTrue(isColor(color(fast, x: 1.5, y: 13.5), 0xff9f0a))
+        XCTAssertTrue(isColor(color(fast, x: 1.5, y: 14.5), 0xff9f0a))
+        XCTAssertEqual(alpha(fast, x: 1.5, y: 15.5), ground, accuracy: 0.02)
+        assertColumn(tiles(tile("F", 0.30, pace: 0.42, remaining: false)), [(1, 0...4), (spare, 5...7), (ground, 8...17)], "used slowly")
+    }
+
+    func testATileHasRoundCornersAndARim() {
+        let empty = bitmap(tiles(tile("", 0), tile("C", 1)))
+        // Nothing is drawn around the tiles, and their corners are round.
+        for (x, y) in [(7, 1.5), (7, 20), (15, 11), (16.5, 11), (0, 2), (13.5, 2), (0, 19.5), (13.5, 19.5), (18, 2)] as [(CGFloat, CGFloat)] {
+            XCTAssertEqual(alpha(empty, x: x, y: y), 0, accuracy: 0.06, "outside at \(x), \(y)")
         }
-        for (x, y) in [(33, 3), (33, 18.5), (48.5, 11)] as [(CGFloat, CGFloat)] {
-            XCTAssertEqual(alpha(drawn, x: x, y: y), 0, accuracy: 0.02, "inside the outline at \(x), \(y)")
+        // The rim is half a point inside the edge, over the ground.
+        let rim = 1 - 0.75 * 0.7 as CGFloat
+        for (x, y) in [(0, 11), (13.5, 11), (7, 2), (7, 19.5)] as [(CGFloat, CGFloat)] {
+            XCTAssertEqual(alpha(empty, x: x, y: y), rim, accuracy: 0.02, "the rim at \(x), \(y)")
         }
-        // Nothing is drawn around the pill, and its corners are round.
-        for (x, y) in [(10, 1.5), (10, 20), (52, 11), (0, 2), (0, 19.5), (49.5, 2), (49.5, 19.5), (1, 2.5)] as [(CGFloat, CGFloat)] {
-            XCTAssertEqual(alpha(drawn, x: x, y: y), 0, accuracy: 0.06, "outside at \(x), \(y)")
+        for (x, y) in [(0.5, 11), (13, 11), (7, 2.5), (7, 19)] as [(CGFloat, CGFloat)] {
+            XCTAssertEqual(alpha(empty, x: x, y: y), ground, accuracy: 0.02, "inside the rim at \(x), \(y)")
         }
-        // With a radius of 6 pt, not half the height: a full capsule is clear here.
-        XCTAssertEqual(alpha(drawn, x: 2.5, y: 4), 1, accuracy: 0.02)
+        // Water covers it.
+        XCTAssertEqual(alpha(empty, x: 18, y: 11), 1, accuracy: 0.02)
+        // On a display that is not Retina half a point is no line, and there is none.
+        let plain = bitmap(tiles(tile("", 0), tile("C", 1)), scale: 1)
+        XCTAssertEqual(plain.colorAt(x: 0, y: 11)?.alphaComponent ?? 0, ground, accuracy: 0.02)
+    }
+
+    func testIncreasedContrastStrengthensTheGroundAndTheRim() {
+        let drawn = bitmap(tiles(tile("", 0), tile("C", 1), contrast: true))
+        XCTAssertEqual(alpha(drawn, x: 7, y: 11), 0.4, accuracy: 0.02)
+        XCTAssertEqual(alpha(drawn, x: 0, y: 11), 1 - 0.6 * 0.4, accuracy: 0.02)
     }
 
     func testALittleLeftIsAtLeastTwoPoints() {
-        func level(_ fraction: CGFloat) -> NSBitmapImageRep { bitmap(pills(pill("Claude", fraction))) }
-        // 1% of 50 pt is half a point, which would be next to nothing.
-        XCTAssertEqual(alpha(level(0.01), x: 1.5, y: 11), 1, accuracy: 0.02)
-        XCTAssertEqual(alpha(level(0.01), x: 2, y: 11), 0, accuracy: 0.02)
-        // Nothing left is the outline alone, and all of it is the whole pill.
-        XCTAssertEqual(alpha(level(0), x: 0.5, y: 11), 0.5, accuracy: 0.02)
-        XCTAssertEqual(alpha(level(0), x: 1.5, y: 11), 0, accuracy: 0.02)
-        XCTAssertEqual(alpha(level(1), x: 49.5, y: 11), 1, accuracy: 0.02)
+        // 1% of 18 pt would be next to nothing, and lost in the corners.
+        let little = bitmap(tiles(tile("C", 0.01)))
+        XCTAssertEqual(alpha(little, x: 7, y: 3.5), 1, accuracy: 0.02)
+        XCTAssertEqual(alpha(little, x: 7, y: 4), ground, accuracy: 0.02)
+        XCTAssertEqual(alpha(bitmap(tiles(tile("C", 0))), x: 7, y: 2.5), ground, accuracy: 0.02)
+        XCTAssertEqual(alpha(bitmap(tiles(tile("C", 1))), x: 7, y: 19.5), 1, accuracy: 0.02)
+        // Late in a window an even pace leaves nothing. What is left is then nearly all to
+        // spare, and stands on two points of solid water.
+        let late = bitmap(tiles(tile("C", 0.5, pace: 0.01)))
+        XCTAssertEqual(alpha(late, x: 7, y: 3.5), 1, accuracy: 0.02)
+        XCTAssertEqual(alpha(late, x: 7, y: 4), spare, accuracy: 0.02)
     }
 
-    func testTheNameIsCutOutOfTheFillAndInkedBesideIt() {
-        let full = bitmap(pills(pill("Claude", 1))), empty = bitmap(pills(pill("Claude", 0)))
-        var ink: [NSPoint] = []
-        // All of the pill inside its outline, which curves in at the corners.
-        for x in stride(from: CGFloat(3), to: 47, by: 0.5) {
-            for y in stride(from: CGFloat(5), to: 17, by: 0.5) {
-                let drawn = alpha(empty, x: x, y: y)
-                // One name in one place: what is ink on the empty pill is a hole in the full one.
-                XCTAssertEqual(alpha(full, x: x, y: y), 1 - drawn, accuracy: 0.03, "\(x), \(y)")
-                if drawn > 0.5 { ink.append(NSPoint(x: x, y: y)) }
+    func testWhetherATileShowsItsPaceDoesNotDependOnRounding() {
+        // Less than 4% of the window from an even pace is on it, though the two may round to
+        // different points; more is always a point at least, though they may round to one.
+        for percent in 10...95 {
+            let pace = CGFloat(percent) / 100
+            for remaining in [true, false] {
+                func meter(_ behind: CGFloat) -> StatusGlyph.Meter { tile("C", remaining ? pace - behind : pace + behind, pace: pace, remaining: remaining) }
+                XCTAssertNil(meter(0.035).pace, "\(percent)")
+                XCTAssertNil(meter(-0.035).pace, "\(percent)")
+                XCTAssertTrue(tiles(meter(0.035)).isTemplate, "\(percent)")
+                XCTAssertFalse(tiles(meter(0.045)).isTemplate, "\(percent)")
+                XCTAssertTrue(tiles(meter(-0.045)).isTemplate, "\(percent)")
+                for behind in [0.045, -0.045] as [CGFloat] {
+                    let shown = meter(behind)
+                    XCTAssertGreaterThanOrEqual(abs((shown.pace ?? shown.fraction) - shown.fraction) * 18, 0.999, "\(percent) \(behind)")
+                }
             }
         }
-        XCTAssertTrue(ink.contains { alpha(full, x: $0.x, y: $0.y) < 0.02 }, "the menu bar shows through the name")
-        // It stands in the middle of the pill, which is 50 pt wide and lies between 2 and
-        // 20 pt: capitals 8.5 pt tall, and an "l" a little taller, on a baseline at 7 pt.
+        // Too early in a window to forecast there is no pace to be ahead of.
+        XCTAssertTrue(tiles(tile("C", 0.1)).isTemplate)
+    }
+
+    func testTheLetterIsCutOutOfTheWaterAndInkedAboveIt() {
+        let full = bitmap(tiles(tile("C", 1))), empty = bitmap(tiles(tile("C", 0)))
+        var ink: [NSPoint] = []
+        for x in stride(from: CGFloat(1), to: 13, by: 0.5) {
+            for y in stride(from: CGFloat(5), to: 17, by: 0.5) {
+                // One letter in one place: what is ink on the empty tile is a hole in the
+                // full one, and through it shows the ground, which is not cut.
+                let letter = (alpha(empty, x: x, y: y) - ground) / (1 - ground)
+                XCTAssertEqual(alpha(full, x: x, y: y), 1 - letter * (1 - ground), accuracy: 0.03, "\(x), \(y)")
+                if letter > 0.5 { ink.append(NSPoint(x: x, y: y)) }
+            }
+        }
+        XCTAssertTrue(ink.contains { abs(alpha(full, x: $0.x, y: $0.y) - ground) < 0.02 })
+        // It stands in the middle of the tile, which is 14 pt wide and lies between 2 and 20 pt.
         let left = ink.map(\.x).min() ?? 0, right = ink.map(\.x).max() ?? 0
-        XCTAssertEqual(left, 49.5 - right, accuracy: 1)
-        XCTAssertEqual(ink.map(\.y).min(), 7)
-        XCTAssertEqual(ink.map(\.y).max() ?? 0, 15.5, accuracy: 0.5)
-        // A level that ends inside the name splits it there.
-        let half = bitmap(pills(pill("Claude", 0.5)))
+        XCTAssertEqual(left, 13.5 - right, accuracy: 0.5)
+        XCTAssertEqual(ink.map(\.y).min() ?? 0, 7, accuracy: 0.5)
+        XCTAssertEqual(ink.map(\.y).max() ?? 0, 15, accuracy: 0.5)
+        // A level that ends inside the letter splits it there.
+        let half = bitmap(tiles(tile("C", 0.5)))
         for point in ink {
-            XCTAssertEqual(alpha(half, x: point.x, y: point.y), alpha(point.x < 25 ? full : empty, x: point.x, y: point.y), accuracy: 0.03)
+            XCTAssertEqual(alpha(half, x: point.x, y: point.y), alpha(point.y < 11 ? full : empty, x: point.x, y: point.y), accuracy: 0.03)
         }
     }
 
-    func testCuttingTheNameOutLeavesWhatIsBehindAlone() {
+    func testCuttingTheLetterOutLeavesWhatIsBehindAlone() {
         // Drawn as an image it is put together by itself first. Its representation draws
-        // straight into whatever is behind it, and cutting the name out of that, not out of
-        // the fill, would punch a hole in it.
-        let glyph = pills(pill("Claude", 1)), name = bitmap(glyph)
+        // straight into whatever is behind it, and cutting the letter out of that, not out of
+        // the water, would punch a hole in it.
+        let glyph = tiles(tile("C", 1)), letter = bitmap(glyph)
         let drawn = bitmap(size: glyph.size) {
             NSColor(srgbRed: 0.55, green: 0.32, blue: 0.14, alpha: 1).setFill()
             NSRect(origin: .zero, size: glyph.size).fill()
             glyph.representations[0].draw(in: NSRect(origin: .zero, size: glyph.size))
         }
         var shown = 0
-        for x in stride(from: CGFloat(4), to: 46, by: 0.5) {
+        for x in stride(from: CGFloat(1), to: 13, by: 0.5) {
             for y in stride(from: CGFloat(5), to: 17, by: 0.5) {
                 XCTAssertEqual(alpha(drawn, x: x, y: y), 1, accuracy: 0.01)
-                guard alpha(name, x: x, y: y) < 0.02 else { continue }
+                guard abs(alpha(letter, x: x, y: y) - ground) < 0.01 else { continue }
                 shown += 1
-                XCTAssertEqual(color(drawn, x: x, y: y).redComponent, 0.55, accuracy: 0.03)
+                // The wallpaper under a quarter of black.
+                XCTAssertEqual(color(drawn, x: x, y: y).redComponent, 0.55 * 0.75, accuracy: 0.03)
             }
         }
-        XCTAssertGreaterThan(shown, 20)
-    }
-
-    func testAPillIsItsLevelAndNoMarkForThePace() {
-        // A dot under it was not understood, and a line across it split the name in two.
-        for level in [0, 0.34, 1] as [CGFloat] {
-            let plain = bitmap(pills(pill("Claude", level), pill("Fable", 0.5)))
-            for pace in [0, 0.2, 0.3] as [CGFloat] where level == 0 || pace <= level {
-                // Counting up from nothing, or down with some to spare: never amber.
-                let paced = bitmap(pills(pill("Claude", level, pace: level == 0 ? 0 : pace), pill("Fable", 0.5, pace: pace)))
-                for x in stride(from: CGFloat(0), to: 106, by: 0.5) {
-                    for y in stride(from: CGFloat(0), to: 22, by: 0.5) { XCTAssertEqual(alpha(paced, x: x, y: y), alpha(plain, x: x, y: y), "\(level), \(pace): \(x), \(y)") }
-                }
-            }
-        }
-    }
-
-    func testAPillTurnsAmberWhenItIsUsedTooFast() {
-        // 4% of the window behind an even pace, whichever way it counts.
-        XCTAssertTrue(pills(pill("Claude", 0.37, pace: 0.40)).isTemplate)
-        XCTAssertFalse(pills(pill("Claude", 0.35, pace: 0.40)).isTemplate)
-        XCTAssertTrue(pills(pill("Claude", 0.63, pace: 0.60, remaining: false)).isTemplate)
-        XCTAssertFalse(pills(pill("Claude", 0.65, pace: 0.60, remaining: false)).isTemplate)
-        // The whole fill, up to its level, and nothing beyond it.
-        let drawn = bitmap(pills(pill("Claude", 0.35, pace: 0.60)))
-        for x in [4, 10, 17.5] as [CGFloat] { XCTAssertTrue(isColor(color(drawn, x: x, y: 18), 0xff9f0a), "\(x)") }
-        for x in [18, 30, 40] as [CGFloat] { XCTAssertEqual(alpha(drawn, x: x, y: 18), 0, accuracy: 0.02, "\(x)") }
-        // Too early in a window to forecast there is no pace to be ahead of.
-        XCTAssertTrue(pills(pill("Claude", 0.1, remaining: true)).isTemplate)
-    }
-
-    /// The colours a pill is made of, read off its picture.
-    private func parts(_ meter: StatusGlyph.Meter, _ appearance: NSAppearance) -> (fill: NSColor, rest: NSColor, names: [NSColor]) {
-        // A calm pill beside it would be a template; a warning makes the image coloured.
-        let drawn = bitmap(pills(meter, pill("Fable", 0.2, pace: 0.5), appearance: appearance))
-        var names: [NSColor] = []
-        for x in stride(from: CGFloat(4), to: 46, by: 0.5) {
-            for y in stride(from: CGFloat(7), to: 15.5, by: 0.5) { names.append(color(drawn, x: x, y: y)) }
-        }
-        return (color(drawn, x: 1.5, y: 11), color(drawn, x: 44, y: 4), names)
+        XCTAssertGreaterThan(shown, 10)
     }
 
     private func isColor(_ color: NSColor, _ hex: UInt32) -> Bool {
@@ -564,77 +594,69 @@ final class StatusGlyphTests: XCTestCase {
         return color.alphaComponent > 0.97 && zip([color.redComponent, color.greenComponent, color.blueComponent], wanted).allSatisfy { abs($0 - $1) < 0.03 }
     }
 
-    func testTheNameReadsOnEveryPart() {
-        let light = NSAppearance(named: .aqua)!
-        for (appearance, ink, amber, onAmber, red) in [(dark, 0xffffff, 0xff9f0a, 0x1d1d1f, 0xd92d20), (light, 0x000000, 0xc27c0e, 0xffffff, 0xd63b2f)] as [(NSAppearance, UInt32, UInt32, UInt32, UInt32)] {
-            // Within its pace, beside one that is not: the menu bar's own ink, and the
-            // name cut out of the fill.
-            let calm = parts(pill("Claude", 0.6, pace: 0.4), appearance)
-            XCTAssertTrue(isColor(calm.fill, ink))
-            XCTAssertEqual(calm.rest.alphaComponent, 0, accuracy: 0.02)
-            XCTAssertTrue(calm.names.contains { $0.alphaComponent < 0.02 })
-            XCTAssertTrue(calm.names.contains { isColor($0, ink) })
-
-            // Short of its pace: an amber fill with the name printed on it. The name beside
-            // the fill keeps the ink.
-            let ahead = parts(pill("Claude", 0.5, pace: 0.7), appearance)
-            XCTAssertTrue(isColor(ahead.fill, amber))
-            XCTAssertEqual(ahead.rest.alphaComponent, 0, accuracy: 0.02)
-            XCTAssertTrue(ahead.names.contains { isColor($0, onAmber) })
-            XCTAssertTrue(ahead.names.contains { isColor($0, ink) })
-
-            // Nearly used up: a red pill, white for the little that is left and the name.
-            let critical = parts(pill("Claude", 0.07, .critical, pace: 0.5), appearance)
-            XCTAssertTrue(isColor(critical.fill, 0xffffff))
-            XCTAssertTrue(isColor(critical.rest, red))
-            XCTAssertTrue(critical.names.contains { isColor($0, 0xffffff) })
-            // The red has no outline: its edge is as red as its middle.
-            let drawn = bitmap(pills(pill("Claude", 0.07, .critical), appearance: appearance))
-            XCTAssertTrue(isColor(color(drawn, x: 30, y: 2.5), red))
-            XCTAssertTrue(isColor(color(drawn, x: 49.5, y: 11), red))
-            // Should the white reach the name, the name is red on it and not lost.
-            XCTAssertTrue(parts(pill("Claude", 0.5, .critical), appearance).names.contains { isColor($0, red) })
+    /// The colours within the letter's height of the first tile, for each half point.
+    private func colours(_ image: NSImage, _ points: Range<CGFloat>) -> [NSColor] {
+        let drawn = bitmap(image)
+        return stride(from: CGFloat(2), to: 12, by: 0.5).flatMap { x in
+            stride(from: points.lowerBound, to: points.upperBound, by: 0.5).map { color(drawn, x: x, y: $0) }
         }
     }
 
-    func testWhatIsUsedIsTheRedPartWhicheverWayAPillCounts() {
+    func testTheLetterReadsOnEveryPart() {
         let light = NSAppearance(named: .aqua)!
-        for (appearance, ink, red) in [(dark, 0xffffff, 0xd92d20), (light, 0x000000, 0xd63b2f)] as [(NSAppearance, UInt32, UInt32)] {
-            // 93% used, counting up: the fill is what is used, so the fill is red, with the
-            // name in white on it. White on a red ground would be a white pill at 93%.
-            let up = bitmap(pills(pill("Claude", 0.93, .critical, pace: 0.5, remaining: false), appearance: appearance))
-            XCTAssertTrue(isColor(color(up, x: 1.5, y: 11), red))
-            XCTAssertTrue(isColor(color(up, x: 46.5, y: 11), red))
-            // What is left is empty, as in any other pill that counts up.
-            XCTAssertEqual(alpha(up, x: 49.5, y: 11), 0.5, accuracy: 0.02, "the outline")
-            XCTAssertEqual(alpha(up, x: 48, y: 11), 0, accuracy: 0.02, "inside the outline")
-            let names = parts(pill("Claude", 0.93, .critical, remaining: false), appearance).names
-            XCTAssertTrue(names.contains { isColor($0, 0xffffff) })
-            // Beside the fill the name is in the menu bar's ink, never white on nothing.
-            XCTAssertTrue(parts(pill("Claude", 0.5, .critical, remaining: false), appearance).names.contains { isColor($0, ink) })
+        for (appearance, ink, amber, onAmber, red) in [(dark, 0xffffff, 0xff9f0a, 0x1d1d1f, 0xd92d20), (light, 0x000000, 0xc27c0e, 0xffffff, 0xd63b2f)] as [(NSAppearance, UInt32, UInt32, UInt32, UInt32)] {
+            // Water up to 5 pt, amber on to 11, and nothing above: 7 to 13 pt of the image is
+            // amber with the letter printed on it, and above it the letter keeps the ink.
+            let short = tiles(tile("C", 0.26, pace: 0.60), appearance: appearance)
+            let missing = colours(short, 8..<12)
+            XCTAssertTrue(missing.contains { isColor($0, amber) })
+            XCTAssertTrue(missing.contains { isColor($0, onAmber) })
+            XCTAssertTrue(colours(short, 13.5..<15.5).contains { isColor($0, ink) })
+
+            // Nearly used up: all red, with white for the little that is left and the letter.
+            let critical = tiles(tile("C", 0.07, .critical, pace: 0.5), appearance: appearance)
+            let drawn = bitmap(critical)
+            XCTAssertTrue(isColor(color(drawn, x: 7, y: 2.5), 0xffffff))
+            XCTAssertTrue(isColor(color(drawn, x: 7, y: 3.5), 0xffffff))
+            for (x, y) in [(7, 4), (1.5, 11), (7, 18)] as [(CGFloat, CGFloat)] { XCTAssertTrue(isColor(color(drawn, x: x, y: y), red), "\(x), \(y)") }
+            XCTAssertTrue(colours(critical, 7..<15).contains { isColor($0, 0xffffff) })
+            // It has no rim: its edge is as red as its middle.
+            for (x, y) in [(0, 11), (13.5, 11), (7, 19.5)] as [(CGFloat, CGFloat)] { XCTAssertTrue(isColor(color(drawn, x: x, y: y), red), "\(x), \(y)") }
+        }
+    }
+
+    func testWhatIsUsedIsTheRedPartWhicheverWayATileCounts() {
+        let light = NSAppearance(named: .aqua)!
+        for (appearance, red) in [(dark, 0xd92d20), (light, 0xd63b2f)] as [(NSAppearance, UInt32)] {
+            // 93% used, counting up: red up to 17 of 18 pt, and white for what is left above.
+            let up = tiles(tile("C", 0.93, .critical, pace: 0.5, remaining: false), appearance: appearance)
+            let drawn = bitmap(up)
+            for y in [2.5, 11, 18.5] as [CGFloat] { XCTAssertTrue(isColor(color(drawn, x: y == 11 ? 1.5 : 7, y: y), red), "\(y)") }
+            XCTAssertTrue(isColor(color(drawn, x: 7, y: 19.5), 0xffffff))
+            XCTAssertTrue(colours(up, 7..<15).contains { isColor($0, 0xffffff) })
 
             // With nothing left both ways are one picture, all red.
-            let gone = [pill("Claude", 0, .critical), pill("Claude", 1, .critical, remaining: false)].map { bitmap(pills($0, appearance: appearance)) }
-            for x in stride(from: CGFloat(0), to: 50, by: 1.5) {
-                for y in stride(from: CGFloat(2), to: 20, by: 1.5) {
+            let gone = [tile("C", 0, .critical), tile("C", 1, .critical, remaining: false)].map { bitmap(tiles($0, appearance: appearance)) }
+            for x in stride(from: CGFloat(0), to: 14, by: 0.5) {
+                for y in stride(from: CGFloat(2), to: 20, by: 0.5) {
                     XCTAssertEqual(color(gone[0], x: x, y: y), color(gone[1], x: x, y: y), "\(x), \(y)")
                 }
             }
         }
     }
 
-    func testAnOutOfDatePillIsTheSamePictureFaded() {
-        let fresh = bitmap(pills(pill("Claude", 0.26, pace: 0.45), pill("Fable", 0.59, pace: 0.45)))
-        let stale = bitmap(pills(pill("Claude", 0.26, pace: 0.45, stale: true), pill("Fable", 0.59, pace: 0.45)))
-        for x in stride(from: CGFloat(0), to: 50, by: 1.5) {
-            for y in stride(from: CGFloat(0.5), to: 22, by: 1.5) {
+    func testAnOutOfDateTileIsTheSamePictureFaded() {
+        let fresh = bitmap(tiles(tile("C", 0.26, pace: 0.45), tile("F", 0.59, pace: 0.45)))
+        let stale = bitmap(tiles(tile("C", 0.26, pace: 0.45, stale: true), tile("F", 0.59, pace: 0.45)))
+        for x in stride(from: CGFloat(0), to: 14, by: 0.5) {
+            for y in stride(from: CGFloat(0.5), to: 22, by: 0.5) {
                 XCTAssertEqual(alpha(stale, x: x, y: y), alpha(fresh, x: x, y: y) * 0.45, accuracy: 0.03, "\(x), \(y)")
             }
         }
         // Still amber, and the limit beside it is untouched.
-        let fill = color(stale, x: 1.5, y: 11)
-        XCTAssertGreaterThan(fill.redComponent - fill.blueComponent, 0.6)
-        XCTAssertEqual(alpha(stale, x: 56 + 5, y: 4), 1, accuracy: 0.02)
+        let missing = color(stale, x: 1.5, y: 8)
+        XCTAssertGreaterThan(missing.redComponent - missing.blueComponent, 0.6)
+        XCTAssertEqual(alpha(stale, x: 18 + 1.5, y: 6), 1, accuracy: 0.02)
     }
 
     func testAPaceMarkNearAnEndLeavesTheBarUnderTheNumberItsRoundEnds() {
@@ -661,86 +683,115 @@ final class StatusGlyphTests: XCTestCase {
     }
 
     func testAPairIsRedrawnOnlyWhenWhatItShowsChanges() {
-        let left = meter("40", .calm, caption: "Claude"), right = meter("53", .calm, caption: "Fable")
-        XCTAssertEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([left, right]))
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([left, meter("54", .calm, caption: "Fable")]))
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([left, meter("53", .warn, caption: "Fable")]))
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([left, meter("53", .calm, caption: "Codex")]))
+        typealias Content = StatusGlyph.Content
+        let left = tile("C", 0.4), right = tile("F", 0.53)
+        XCTAssertEqual(Content([left, right]), Content([left, right]))
+        XCTAssertNotEqual(Content([left, right]), Content([left, tile("X", 0.53)]))
         // Which side a reading is on is part of the picture.
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([right, left]))
-        XCTAssertNotEqual(StatusGlyph.Content([left]), StatusGlyph.Content([left, right]))
-
-        // Each is a level, so how full it is and whether it is ahead of its pace are part of
-        // the picture, and so is whether it is faded.
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([meter("40", .calm, fraction: 0.9, caption: "Claude"), right]))
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([meter("40", .calm, pace: 0.9, caption: "Claude"), right]))
-        XCTAssertNotEqual(StatusGlyph.Content([left, right]), StatusGlyph.Content([meter("40", .calm, caption: "Claude", stale: true), right]))
+        XCTAssertNotEqual(Content([left, right]), Content([right, left]))
+        XCTAssertNotEqual(Content([left]), Content([left, right]))
+        // So are the level, the pace, the state at the end, and whether it is faded.
+        XCTAssertNotEqual(Content([left, right]), Content([tile("C", 0.9), right]))
+        XCTAssertNotEqual(Content([left, right]), Content([tile("C", 0.4, pace: 0.9), right]))
+        XCTAssertNotEqual(Content([left, right]), Content([tile("C", 0.4, .critical), right]))
+        XCTAssertNotEqual(Content([left, right]), Content([tile("C", 0.4, stale: true), right]))
+        // A percent that does not move the level by a point is not, nor is the number, which
+        // a tile has none of, nor a warning, which it says with its pace.
+        XCTAssertEqual(Content([left, right]), Content([left, tile("F", 0.54)]))
+        XCTAssertEqual(Content([left, right]), Content([left, meter("54", .warn, fraction: 0.53, pace: nil, caption: "F")]))
     }
 
-    func testAPacePassingUnseenIsNoNewPicture() {
-        func content(pace: Double) -> StatusGlyph.Content {
-            .init(MenuBarView.Status(meters: [
-                .init(caption: "Claude", text: "40", fraction: 0.4, pace: pace, tone: .calm),
-                .init(caption: "Fable", text: "53", fraction: 0.53, pace: 0.5, tone: .calm),
-            ], spoken: ""))
-        }
-        // A pill does not show its pace, only that the limit is ahead of it.
-        XCTAssertEqual(content(pace: 0.1), content(pace: 0.43))
-        XCTAssertEqual(content(pace: 0.5), content(pace: 0.9))
-        XCTAssertNotEqual(content(pace: 0.43), content(pace: 0.5))
+    func testAPaceThatHasNotMovedAPointIsNoNewPicture() {
+        func content(pace: CGFloat) -> StatusGlyph.Content { .init([tile("C", 0.4, pace: pace), tile("F", 0.53, pace: 0.5)]) }
+        // Half a minute of a week, and two hours of it.
+        XCTAssertEqual(content(pace: 0.72), content(pace: 0.72 - 30.0 / (7 * 86400)))
+        XCTAssertEqual(content(pace: 0.72), content(pace: 0.72 - 2.0 / (7 * 24)))
+        // A point of the tile is a move that shows.
+        XCTAssertNotEqual(content(pace: 0.72), content(pace: 0.72 - 1.0 / 18))
+        // Within the tolerance there is no pace to draw.
+        XCTAssertEqual(content(pace: 0.37), content(pace: 0.43))
     }
 
     // MARK: The water
 
-    private func flow(_ levels: [String: CGFloat], _ meters: StatusGlyph.Meter...) -> PillFlow? {
-        PillFlow(from: levels, to: .init(meters))
+    private func flow(_ levels: [String: CGFloat], _ meters: StatusGlyph.Meter...) -> TileFlow? {
+        TileFlow(from: levels, to: .init(meters))
     }
 
     func testTheWaterRunsToANewLevelAndComesToRest() throws {
-        let flow = try XCTUnwrap(flow(["Claude": 0.5, "Fable": 0.6], pill("Claude", 0.26, pace: 0.4), pill("Fable", 0.6, pace: 0.4)))
+        let rest: CGFloat = 5.0 / 18, still: CGFloat = 11.0 / 18
+        let flow = try XCTUnwrap(flow(["C": 0.5, "F": still], tile("C", 0.26, pace: 0.4), tile("F", 0.6, pace: 0.4)))
         // It starts where the last reading left it, without a jump.
         XCTAssertEqual(flow.water(at: 0)[0], .init(level: 0.5, ripple: 0, phase: 0))
         let middle = try XCTUnwrap(flow.water(at: 0.3)[0])
-        XCTAssertTrue((0.26..<0.5).contains(middle.level))
+        XCTAssertTrue((rest..<0.5).contains(middle.level))
         XCTAssertGreaterThan(middle.ripple, 1)
-        let late = try XCTUnwrap(flow.water(at: PillFlow.duration - 0.02)[0])
-        XCTAssertEqual(late.level, 0.26, accuracy: 0.001)
+        let late = try XCTUnwrap(flow.water(at: TileFlow.duration - 0.02)[0])
+        XCTAssertEqual(late.level, rest, accuracy: 0.001)
         XCTAssertEqual(late.ripple, 0, accuracy: 0.01)
-        // At rest it is the plain picture. The pill beside it, which did not change, never moved.
-        XCTAssertEqual(flow.water(at: PillFlow.duration), [nil, nil])
-        for time in stride(from: 0, to: PillFlow.duration, by: 0.1) { XCTAssertNil(flow.water(at: time)[1]) }
+        // At rest it is the plain picture. The tile beside it, which did not change, never moved.
+        XCTAssertEqual(flow.water(at: TileFlow.duration), [nil, nil])
+        for time in stride(from: 0, to: TileFlow.duration, by: 0.1) { XCTAssertNil(flow.water(at: time)[1]) }
     }
 
     func testOnlyALevelThatShowsMoves() {
-        // The same level with another pace, half a point more, and out of date.
-        XCTAssertNil(flow(["Claude": 0.6], pill("Claude", 0.6, pace: 0.3)))
-        XCTAssertNil(flow(["Claude": 0.6], pill("Claude", 0.605)))
-        XCTAssertNil(flow(["Claude": 0.6], pill("Claude", 0.6, stale: true)))
+        let level: CGFloat = 11.0 / 18
+        // The same level with another pace, less than a point more, and out of date.
+        XCTAssertNil(flow(["C": level], tile("C", 0.6, pace: 0.3)))
+        XCTAssertNil(flow(["C": level], tile("C", 0.62)))
+        XCTAssertNil(flow(["C": level], tile("C", 0.6, stale: true)))
         // The number Automatic shows has no water in it.
         XCTAssertNil(flow([:], meter("40", .calm)))
-        // A pill that is new fills up from empty.
-        XCTAssertEqual(flow(["Claude": 0.6], pill("Claude", 0.6), pill("Fable", 0.3))?.water(at: 0).map { $0?.level }, [nil, 0])
+        // A tile that is new fills up from empty.
+        XCTAssertEqual(flow(["C": level], tile("C", 0.6), tile("F", 0.3))?.water(at: 0).map { $0?.level }, [nil, 0])
+    }
+
+    private func picture(_ meters: [StatusGlyph.Meter], _ water: [TileFlow.Water?]?) -> NSBitmapImageRep {
+        bitmap(StatusGlyph.image(for: .init(meters), appearance: dark, water: water))
     }
 
     func testTheLastMomentOfTheWaterIsThePictureAtRest() throws {
-        let meters = [pill("Claude", 0.26, pace: 0.40), pill("Fable", 0.70, pace: 0.58), pill("Codex", 0.07, .critical)]
-        let flow = try XCTUnwrap(PillFlow(from: [:], to: .init(meters)))
-        func picture(_ water: [PillFlow.Water?]?) -> NSBitmapImageRep { bitmap(StatusGlyph.image(for: .init(meters), appearance: dark, water: water)) }
-        let rest = picture(nil), last = picture(flow.water(at: PillFlow.duration - 0.001)), first = picture(flow.water(at: 0))
-        for x in stride(from: CGFloat(0), to: 162, by: 0.5) {
-            for y in stride(from: CGFloat(0), to: 22, by: 1) {
+        let meters = [tile("C", 0.26, pace: 0.40), tile("F", 0.70, pace: 0.58), tile("X", 0.07, .critical)]
+        let flow = try XCTUnwrap(TileFlow(from: [:], to: .init(meters)))
+        let rest = picture(meters, nil), last = picture(meters, flow.water(at: TileFlow.duration - 0.001)), first = picture(meters, flow.water(at: 0))
+        for x in stride(from: CGFloat(0), to: 50, by: 0.5) {
+            for y in stride(from: CGFloat(0), to: 22, by: 0.5) {
                 XCTAssertEqual(alpha(last, x: x, y: y), alpha(rest, x: x, y: y), accuracy: 0.05, "\(x), \(y)")
             }
         }
         // Empty at first.
-        for x in [10, 56 + 10] as [CGFloat] { XCTAssertEqual(alpha(first, x: x, y: 18), 0, accuracy: 0.02) }
+        for x in [7, 18 + 7] as [CGFloat] { XCTAssertEqual(alpha(first, x: x, y: 4), ground, accuracy: 0.02) }
+    }
+
+    func testWaterOnItsWayUpIsNoShortfall() throws {
+        // 26% left of the 60% an even pace would leave, filling from empty as the app starts:
+        // amber stands only where it will, from 5 to 11 of 18 pt, and not below.
+        let meters = [tile("C", 0.26, pace: 0.60)]
+        let flow = try XCTUnwrap(TileFlow(from: [:], to: .init(meters)))
+        let start = picture(meters, flow.water(at: 0))
+        for y in [4.5, 5.5, 6.5] as [CGFloat] { XCTAssertEqual(alpha(start, x: 2, y: y), ground, accuracy: 0.02, "\(y)") }
+        for y in [7, 10, 12.5] as [CGFloat] { XCTAssertTrue(isColor(color(start, x: 1.5, y: y), 0xff9f0a), "\(y)") }
+        XCTAssertEqual(alpha(start, x: 1.5, y: 13), ground, accuracy: 0.02)
+    }
+
+    func testATemplateStaysOneWhileItsWaterMoves() throws {
+        // A limit that has reset: its water starts far below the pace, but amber is a colour,
+        // and an image without any is tinted as a whole.
+        let meters = [tile("C", 0.98, pace: 0.60)]
+        let flow = try XCTUnwrap(TileFlow(from: ["C": 2.0 / 18], to: .init(meters)))
+        for time in stride(from: 0, through: TileFlow.duration, by: 0.1) {
+            let image = StatusGlyph.image(for: .init(meters), appearance: dark, water: flow.water(at: time))
+            XCTAssertTrue(image.isTemplate)
+            let drawn = bitmap(image)
+            for y in stride(from: CGFloat(3), to: 19, by: 1) { XCTAssertEqual(color(drawn, x: 7, y: y).redComponent, 0, accuracy: 0.02) }
+        }
     }
 
     func testTheWaterIsDrawnOnlyWhileItMoves() {
-        let water = PillWater()
-        var frames: [[PillFlow.Water?]?] = []
+        let water = TileWater()
+        var frames: [[TileFlow.Water?]?] = []
         func show(_ level: CGFloat, moves: Bool = true) {
-            water.show(.init([pill("Claude", level)]), moves: moves) { frames.append($0) }
+            water.show(.init([tile("C", level)]), moves: moves) { frames.append($0) }
         }
         // With Reduce Motion the new level is there at once.
         show(0.6, moves: false)
@@ -751,30 +802,29 @@ final class StatusGlyphTests: XCTestCase {
 
         frames = []
         show(0.2)
-        XCTAssertEqual(frames.first??.first??.level ?? 0, 0.6, accuracy: 0.02)
+        XCTAssertEqual(frames.first??.first??.level ?? 0, 11.0 / 18, accuracy: 0.02)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
         // A reading that comes meanwhile takes the water from where it is.
         let reached = frames.last??.first??.level ?? 0
-        XCTAssertTrue((0.21..<0.59).contains(reached), "\(reached)")
+        XCTAssertTrue((0.23..<0.6).contains(reached), "\(reached)")
         frames = []
         show(0.8)
         XCTAssertEqual(frames.first??.first??.level ?? 0, reached, accuracy: 0.05)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: PillFlow.duration + 0.2))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: TileFlow.duration + 0.2))
         XCTAssertEqual(frames.last, .some(nil))
         // Then nothing more is drawn: an idle item leaves the menu bar alone.
         let drawn = frames.count
-        XCTAssertLessThanOrEqual(drawn, Int(PillFlow.duration * 30) + 3)
+        XCTAssertLessThanOrEqual(drawn, Int(TileFlow.duration * 30) + 3)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
         XCTAssertEqual(frames.count, drawn)
     }
 
-    /// The image as the menu bar would rasterise it on a Retina display.
-    private func bitmap(_ image: NSImage) -> NSBitmapImageRep {
-        bitmap(size: image.size) { image.draw(in: NSRect(origin: .zero, size: image.size)) }
+    /// The image as the menu bar would rasterise it, on a Retina display by default.
+    private func bitmap(_ image: NSImage, scale: CGFloat = 2) -> NSBitmapImageRep {
+        bitmap(size: image.size, scale: scale) { image.draw(in: NSRect(origin: .zero, size: image.size)) }
     }
 
-    private func bitmap(size: NSSize, _ drawing: () -> Void) -> NSBitmapImageRep {
-        let scale: CGFloat = 2
+    private func bitmap(size: NSSize, scale: CGFloat = 2, _ drawing: () -> Void) -> NSBitmapImageRep {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
@@ -806,7 +856,7 @@ final class StatusGlyphTests: XCTestCase {
                 }
                 // Beside a second meter of every tone, which decides whether the pair is drawn in colour.
                 for other in [MenuBarView.Tone.calm, .warn, .critical] {
-                    let both = pills(pill("Claude", fraction, tone, pace: pace), pill("7D", 1 - fraction, other, pace: pace, stale: true))
+                    let both = tiles(tile("C", fraction, tone, pace: pace), tile("X7", 1 - fraction, other, pace: pace, stale: true))
                     XCTAssertNotNil(Bitmap.png(pixelsWide: Int(both.size.width * 2), pixelsHigh: Int(both.size.height * 2), scale: 2) { both.draw(in: NSRect(origin: .zero, size: both.size)) })
                 }
             }

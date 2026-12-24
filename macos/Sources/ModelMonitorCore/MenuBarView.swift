@@ -5,12 +5,12 @@ public struct MenuBarView: Decodable, Equatable {
     public enum State: String, Decodable { case live, partial, offline, connecting, empty }
     public enum Tone: String, Decodable { case calm, warn, critical, none }
 
-    /// One limit as the status item draws it. A pinned limit has a caption and is a pill
-    /// with that name in it, filled to its level; the limit the menu bar chose by itself
+    /// One limit as the status item draws it. A pinned limit has a caption and is a tile
+    /// with that letter in it, filled to its level; the limit the menu bar chose by itself
     /// has none and is a number over a level bar.
     public struct Meter: Decodable, Equatable {
-        /// Names a pinned limit ("Claude"), or tells it from the others of its provider
-        /// ("7D", "Codex 7D").
+        /// The letter of a pinned limit ("C"), or what tells it from the others of its
+        /// provider ("7", "X7"). Its name is in spoken and in the menu.
         /// Empty for the limit the menu bar chose by itself.
         public var caption: String
         public var text: String
@@ -87,8 +87,9 @@ public struct MenuBarView: Decodable, Equatable {
     /// How many meters the status item draws side by side.
     public static let maximumMeters = 3
 
-    /// The longest caption the status item draws.
-    public static let maximumCaption = 12
+    /// The longest caption a tile holds, and the longest name of a refill.
+    public static let maximumCaption = 2
+    public static let maximumName = 12
 
     /// How many notes the menu lists, and how long one may be.
     public static let maximumNotes = 3
@@ -96,13 +97,13 @@ public struct MenuBarView: Decodable, Equatable {
 
     /// The host draws what the model chose, but only within what the status item can
     /// show: three meters, each up to three digits, a level between empty and full, and
-    /// a caption that is a short plain name. The menu lists a few short notes.
+    /// a caption of a letter or two. The menu lists a few short notes.
     public func validated() -> MenuBarView {
         var copy = self
         copy.status.meters = copy.status.meters
             .filter { (1...3).contains($0.text.count) && $0.text.allSatisfy { $0.isASCII && $0.isNumber } }
             .prefix(Self.maximumMeters)
-            .map { Meter(caption: Self.caption($0.caption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone, stale: $0.stale, remaining: $0.remaining) }
+            .map { Meter(caption: Self.plain($0.caption, upTo: Self.maximumCaption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone, stale: $0.stale, remaining: $0.remaining) }
         copy.sample = copy.sample?.validated()
         copy.notes = Array(copy.notes.filter { !$0.isEmpty && $0.count <= Self.maximumNote }.prefix(Self.maximumNotes))
         for group in copy.groups.indices {
@@ -114,10 +115,10 @@ public struct MenuBarView: Decodable, Equatable {
         return copy
     }
 
-    /// A caption is drawn only when it is a few letters and digits; anything else is
-    /// left out, and the meter stands without one.
-    fileprivate static func caption(_ text: String) -> String {
-        text.count <= maximumCaption && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " ") } ? text : ""
+    /// A caption or a name is drawn only when it is a few letters and digits; anything else
+    /// is left out, and the meter stands without one.
+    fileprivate static func plain(_ text: String, upTo length: Int) -> String {
+        text.count <= length && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " ") } ? text : ""
     }
 
     fileprivate static func unit(_ value: Double) -> Double {
@@ -139,7 +140,7 @@ public struct Refill: Decodable, Equatable {
 
     /// nil when its name is not one a pill is drawn with.
     func validated() -> Refill? {
-        let name = MenuBarView.caption(name)
+        let name = MenuBarView.plain(name, upTo: MenuBarView.maximumName)
         return name.isEmpty ? nil : Refill(name: name, level: MenuBarView.unit(level))
     }
 }
