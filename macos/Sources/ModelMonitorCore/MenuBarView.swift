@@ -5,13 +5,17 @@ public struct MenuBarView: Decodable, Equatable {
     public enum State: String, Decodable { case live, partial, offline, connecting, empty }
     public enum Tone: String, Decodable { case calm, warn, critical, none }
 
-    /// One limit as the status item draws it. A pinned limit has a caption and is a tile
-    /// with that letter in it, filled to its level; the limit the menu bar chose by itself
+    /// How the status item draws pinned limits: as small tiles with a letter that fill from
+    /// below, or as pills with the name that fill from the left.
+    public enum Style: String, Decodable, CaseIterable { case compact, full }
+
+    /// One limit as the status item draws it. A pinned limit has a caption and is a tile or
+    /// a pill with that in it, filled to its level; the limit the menu bar chose by itself
     /// has none and is a number over a level bar.
     public struct Meter: Decodable, Equatable {
-        /// The letter of a pinned limit ("C"), or what tells it from the others of its
-        /// provider ("7", "X7"). Its name is in spoken and in the menu.
-        /// Empty for the limit the menu bar chose by itself.
+        /// What tells a pinned limit from the others shown. Compact: a letter, a digit or
+        /// both ("C", "7", "X7"); its name is in spoken and in the menu. Full: the name
+        /// ("Claude", "7D", "Codex 7D"). Empty for the limit the menu bar chose by itself.
         public var caption: String
         public var text: String
         public var fraction: Double
@@ -37,10 +41,12 @@ public struct MenuBarView: Decodable, Equatable {
         /// Left to right: one meter, or one for each pinned limit; none before the first
         /// reading.
         public var meters: [Meter]
+        public var style: Style
         public var spoken: String
 
-        public init(meters: [Meter], spoken: String) {
+        public init(meters: [Meter], style: Style = .compact, spoken: String) {
             self.meters = meters
+            self.style = style
             self.spoken = spoken
         }
     }
@@ -87,7 +93,8 @@ public struct MenuBarView: Decodable, Equatable {
     /// How many meters the status item draws side by side.
     public static let maximumMeters = 3
 
-    /// The longest caption a tile holds, and the longest name of a refill.
+    /// The longest caption a tile holds, and the longest name in a pill, here or on the
+    /// Dynamic Island.
     public static let maximumCaption = 2
     public static let maximumName = 12
 
@@ -97,13 +104,15 @@ public struct MenuBarView: Decodable, Equatable {
 
     /// The host draws what the model chose, but only within what the status item can
     /// show: three meters, each up to three digits, a level between empty and full, and
-    /// a caption of a letter or two. The menu lists a few short notes.
+    /// a caption of a letter or two, or a short name in the full style. The menu lists a few
+    /// short notes.
     public func validated() -> MenuBarView {
         var copy = self
+        let longest = status.style == .full ? Self.maximumName : Self.maximumCaption
         copy.status.meters = copy.status.meters
             .filter { (1...3).contains($0.text.count) && $0.text.allSatisfy { $0.isASCII && $0.isNumber } }
             .prefix(Self.maximumMeters)
-            .map { Meter(caption: Self.plain($0.caption, upTo: Self.maximumCaption), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone, stale: $0.stale, remaining: $0.remaining) }
+            .map { Meter(caption: Self.plain($0.caption, upTo: longest), text: $0.text, fraction: Self.unit($0.fraction), pace: $0.pace.map(Self.unit), tone: $0.tone, stale: $0.stale, remaining: $0.remaining) }
         copy.sample = copy.sample?.validated()
         copy.notes = Array(copy.notes.filter { !$0.isEmpty && $0.count <= Self.maximumNote }.prefix(Self.maximumNotes))
         for group in copy.groups.indices {

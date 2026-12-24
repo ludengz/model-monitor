@@ -58,7 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let usageMenu = UsageMenu()
     private let notifier: Notifier
     private let island = IslandPanel()
-    private let water = TileWater()
+    private let water = PinWater()
     private var statusItem: NSStatusItem!
     private var engine: UsageEngine?
     private var client: SnapshotClient!
@@ -140,6 +140,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             },
             automatic: { [weak self] in self?.engine?.unpinAll(); self?.redraw() },
             setRemaining: { [weak self] remaining in self?.engine?.setRemaining(remaining); self?.redraw() },
+            setStyle: { [weak self] style in self?.engine?.setStyle(style); self?.redraw() },
             setNotify: { [weak self] notify in
                 self?.engine?.setNotify(notify)
                 if notify { self?.notifier.requestPermission() }
@@ -277,7 +278,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             drawn = content
             drawnDark = dark
             drawnContrast = contrast
-            // The water in a tile runs to a new level; anything else is there at once.
+            // The water in a pinned limit runs to a new level; anything else is there at once.
             water.show(content) { [weak button] water in
                 guard let button else { return }
                 button.image = StatusGlyph.image(for: content, appearance: button.effectiveAppearance, contrast: contrast, water: water)

@@ -10,6 +10,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         var togglePin: (String) -> Void = { _ in }
         var automatic: () -> Void = {}
         var setRemaining: (Bool) -> Void = { _ in }
+        var setStyle: (MenuBarView.Style) -> Void = { _ in }
         var setNotify: (Bool) -> Void = { _ in }
         var setIsland: (Bool) -> Void = { _ in }
         var tryIsland: () -> Void = {}
@@ -46,6 +47,14 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     // did not say what the menu showed while it was off.
     private let leftItem = NSMenuItem(title: "Show Percent Left", action: #selector(showLeft), keyEquivalent: "")
     private let usedItem = NSMenuItem(title: "Show Percent Used", action: #selector(showUsed), keyEquivalent: "")
+    // Chosen once, so it is a level down. Its title says what it is for: with Automatic on
+    // there is no pinned limit, and nothing in the menu bar changes. Each style is shown by
+    // a picture of itself.
+    private let styleItem = NSMenuItem(title: "Pinned Limit Style", action: nil, keyEquivalent: "")
+    private let styleItems: [(style: MenuBarView.Style, item: NSMenuItem)] = [
+        (.compact, NSMenuItem(title: "Compact", action: #selector(chooseStyle(_:)), keyEquivalent: "")),
+        (.full, NSMenuItem(title: "Full", action: #selector(chooseStyle(_:)), keyEquivalent: "")),
+    ]
     private let notifyItem = NSMenuItem(title: "Notify at Limits", action: #selector(toggleNotify), keyEquivalent: "")
     private let islandItem = NSMenuItem(title: "Show Resets in Dynamic Island", action: #selector(toggleIsland), keyEquivalent: "")
     // Temporary: plays the animation on demand, for as long as it is being tuned.
@@ -58,6 +67,15 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.minimumWidth = LimitRowView.width
         for item in [automaticItem, leftItem, usedItem, notifyItem, islandItem, tryIslandItem, loginItem] { item.target = self }
+        let styles = NSMenu()
+        styles.autoenablesItems = false
+        for (style, item) in styleItems {
+            item.target = self
+            item.representedObject = style
+            item.image = Self.sample(of: style)
+            styles.addItem(item)
+        }
+        styleItem.submenu = styles
         if #available(macOS 14.4, *) {
             automaticItem.subtitle = "Shows the limit most at risk"
         } else {
@@ -66,6 +84,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         automaticItem.toolTip = "The menu bar shows whichever limit is most at risk: nearly used up, or ahead of its pace."
         leftItem.toolTip = "The menu bar and this menu count down what is left, like a battery."
         usedItem.toolTip = "The menu bar and this menu count up what is used."
+        styleItem.toolTip = "How the limits you pin are drawn in the menu bar."
         islandItem.toolTip = "A limit fills up again in the Dynamic Island when it resets, or when you are next at the Mac."
         tryIslandItem.toolTip = "Fills the first limit in the menu bar up to what it has left now."
     }
@@ -91,6 +110,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         automaticItem.state = view.pinned.isEmpty ? .on : .off
         leftItem.state = view.remaining ? .on : .off
         usedItem.state = view.remaining ? .off : .on
+        for (style, item) in styleItems { item.state = view.status.style == style ? .on : .off }
         notifyItem.state = view.notify ? .on : .off
         notifyItem.title = view.notify && extras.notificationsBlocked ? "Notify at Limits (Off in System Settings)" : "Notify at Limits"
         notifyItem.toolTip = "A notification when a limit is on pace to run out early, at 90%, at the limit, and when it resets. Each once per window."
@@ -114,6 +134,13 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         menu.addItem(item)
         menu.addItem(.separator())
         menu.addItem(Self.quitItem())
+    }
+
+    /// A pinned limit in the given style. It is a template, which the menu tints like its
+    /// text, so the appearance does not matter.
+    private static func sample(of style: MenuBarView.Style) -> NSImage {
+        let meter = StatusGlyph.Meter(caption: style == .compact ? "C" : "Claude", text: "", fraction: 0.7, pace: nil, tone: .calm)
+        return StatusGlyph.image(for: .init([meter], style: style), appearance: NSAppearance(named: .aqua)!)
     }
 
     private static func quitItem() -> NSMenuItem {
@@ -171,6 +198,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(leftItem)
         menu.addItem(usedItem)
+        menu.addItem(styleItem)
         menu.addItem(notifyItem)
         if extras.hasIsland {
             menu.addItem(islandItem)
@@ -189,6 +217,9 @@ final class UsageMenu: NSObject, NSMenuDelegate {
     @objc private func chooseAutomatic() { actions.automatic() }
     @objc private func showLeft() { actions.setRemaining(true) }
     @objc private func showUsed() { actions.setRemaining(false) }
+    @objc private func chooseStyle(_ sender: NSMenuItem) {
+        if let style = sender.representedObject as? MenuBarView.Style { actions.setStyle(style) }
+    }
     @objc private func toggleNotify() { actions.setNotify(!(view?.notify ?? true)) }
     @objc private func toggleIsland() { actions.setIsland(!(view?.island ?? true)) }
     @objc private func tryIsland() { actions.tryIsland() }

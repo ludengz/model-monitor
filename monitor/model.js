@@ -422,16 +422,20 @@
   function readPrefs(storage, defaults = DEFAULT_PREFS) {
     const stored = readJson(storage, PREFS_KEY);
     const [pinned = null, ...pinnedAlso] = new Set([stored?.pinned].concat(stored?.pinnedAlso).filter(isLimitId));
-    return { pinned, pinnedAlso, remaining: typeof stored?.remaining === "boolean" ? stored.remaining : defaults.remaining, alerts: alertMode(stored?.alerts), island: stored?.island !== false };
+    return { pinned, pinnedAlso, remaining: typeof stored?.remaining === "boolean" ? stored.remaining : defaults.remaining, alerts: alertMode(stored?.alerts), island: stored?.island !== false, style: pinStyle(stored?.style) };
   }
   // alerts. true: a notification and a highlight on the card. "quiet": the highlight
   // only. false: neither. (island is whether a Mac shows a refill on its Dynamic
-  // Island; nothing on Windows reads it.)
+  // Island, and style how its menu bar draws a pinned limit; nothing on Windows reads
+  // them.)
   function alertMode(value) {
     return value === false ? false : value === "quiet" ? "quiet" : true;
   }
+  function pinStyle(value) {
+    return value === "full" ? "full" : "compact";
+  }
   function writePrefs(storage, prefs) {
-    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || [], remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts), island: prefs.island !== false });
+    return writeJson(storage, PREFS_KEY, { pinned: prefs.pinned || null, pinnedAlso: prefs.pinnedAlso || [], remaining: Boolean(prefs.remaining), alerts: alertMode(prefs.alerts), island: prefs.island !== false, style: pinStyle(prefs.style) });
   }
   // Fetches the bridge snapshot for both pages. The timeout bounds a hung request
   // so it cannot freeze polling; anything unusable throws.

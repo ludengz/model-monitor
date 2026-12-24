@@ -43,7 +43,7 @@
   }
 
   // How far a limit is from an even pace, in the terms of the number before it. A tile
-  // shows the same distance as a part of its water, to the nearest eighteenth.
+  // says only whether it is ahead of it, in colour.
   function offPace(m, prefs) {
     if (m.projected === null) return "";
     const over = m.value - m.elapsed * 100;
@@ -97,18 +97,21 @@
     // provider's, "Claude 5H 7D" would give Codex's periods to Claude.
     return { provider: siblings < shown.length || siblings === 1, period: siblings > 1 };
   }
-  // The letter in the tile of a pinned limit, which has room for one: its provider's, or
-  // the digit of its period. A limit told by both has the two of them ("X5").
+  // In the compact style a pinned limit has room for a letter: its provider's, or the
+  // digit of its period. A limit told by both has the two of them ("X5").
   function tileLetter(m, shown) {
     const by = toldBy(m, shown);
     return `${by.provider ? LETTER[m.provider] || m.provider.charAt(0) : ""}${by.period ? m.period.charAt(0) : ""}`;
   }
-  // The name of a limit on the Dynamic Island, where there is room for all of it. A limit
-  // that is not pinned goes by its provider.
-  function islandName(m, { pinned, shown }) {
-    if (!pinned.includes(m.id)) return m.provider;
+  // In the full style it has the name itself ("Claude", "5H", "Codex 5H").
+  function pillName(m, shown) {
     const by = toldBy(m, shown);
     return by.period ? (by.provider ? m.name : m.period) : m.provider;
+  }
+  // The Dynamic Island has room for the name in either style. A limit that is not pinned
+  // goes by its provider.
+  function islandName(m, { pinned, shown }) {
+    return pinned.includes(m.id) ? pillName(m, shown) : m.provider;
   }
 
   // Everything the host draws. Reading it changes nothing.
@@ -122,7 +125,7 @@
     const shownIds = shown.map(({ m }) => m.id);
     // The limit the menu bar chose by itself is a bare number, and the menu marks which
     // one it is.
-    const caption = m => (pinned.length ? tileLetter(m, shown) : "");
+    const caption = m => (!pinned.length ? "" : prefs.style === "full" ? pillName(m, shown) : tileLetter(m, shown));
     const first = shown[0]?.m;
     const groups = rows
       .map(row => ({
@@ -140,6 +143,8 @@
         // out of date keeps its tone: the host fades the picture it already had. Which way
         // the level counts is part of it, because red is always the part that is used.
         meters: shown.map(({ state, m }) => ({ caption: caption(m), text: state.text, fraction: state.fraction, pace: level(m, prefs).pace, tone: m.tone, stale: m.stale, remaining: prefs.remaining })),
+        // How pinned limits are drawn: "compact" or "full".
+        style: prefs.style,
         spoken: shown.map(({ m }) => `${m.name} ${model.percentText(m, prefs)}${prefs.remaining ? "" : " used"}${offPace(m, prefs)}`).join("; ") || "Waiting for usage data",
       },
       groups,
@@ -167,7 +172,7 @@
     // bring back a reset of long ago.
     const m = model.takeRefill(rows, storage, now);
     if (!m || !prefs.island) return null;
-    // It fills to what the limit has left, as its tile in the menu bar does. One that is
+    // It fills to what the limit has left, as it does in the menu bar. One that is
     // as good as full is filled to the end: the reading that shows a reset often holds
     // the first percent of the new window.
     const left = 100 - m.value;
@@ -214,6 +219,9 @@
   function setIsland(storage, island) {
     return change(storage, { island: Boolean(island) });
   }
+  function setStyle(storage, style) {
+    return change(storage, { style });
+  }
 
   // The host passes its key-value store as two functions. A write that fails must
   // throw, because takeAlerts only hands out alerts it managed to record.
@@ -232,7 +240,7 @@
   // The host calls these with JSON strings in and out, which keeps the boundary to
   // one type.
   const api = {
-    parse, view, dueAlert, togglePin, unpinAll, setRemaining, setNotify, setIsland, takeRefill, storageFrom,
+    parse, view, dueAlert, togglePin, unpinAll, setRemaining, setNotify, setIsland, setStyle, takeRefill, storageFrom,
     accepts: text => parse(text) !== null,
     viewJson: (...args) => JSON.stringify(view(...args)),
     dueAlertJson: (...args) => JSON.stringify(dueAlert(...args)),

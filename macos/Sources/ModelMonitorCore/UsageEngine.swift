@@ -80,6 +80,7 @@ public final class UsageEngine {
     public func setRemaining(_ remaining: Bool) { _ = call("setRemaining", [storage, remaining]) }
     public func setNotify(_ notify: Bool) { _ = call("setNotify", [storage, notify]) }
     public func setIsland(_ island: Bool) { _ = call("setIsland", [storage, island]) }
+    public func setStyle(_ style: MenuBarView.Style) { _ = call("setStyle", [storage, style.rawValue]) }
 
     /// The last script error, for diagnostics; cleared by the next successful call.
     public private(set) var lastError: String?

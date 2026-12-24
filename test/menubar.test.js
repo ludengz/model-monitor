@@ -76,7 +76,7 @@ test("clicking a limit pins it, and clicking it again returns to the limit most 
   assert.deepEqual(meters(view), [["60", "calm"]]);
   assert.deepEqual(view.groups[0].items.map(item => [item.shown, item.pinned]), [[true, true]]);
   // The stored shape is the one the Windows panel writes, so the model reads it unchanged.
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: true, alerts: true, island: true });
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "claude.weekly", pinnedAlso: [], remaining: true, alerts: true, island: true, style: "compact" });
 
   menubar.togglePin(storage, "claude.weekly");
   view = menubar.view(WEEKLY, true, storage, NOW);
@@ -108,7 +108,7 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
     ["codex.weekly", true, true],
   ]);
   assert.equal(view.status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace");
-  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true, island: true });
+  assert.deepEqual(JSON.parse(data.get(model.PREFS_KEY)), { pinned: "codex.weekly", pinnedAlso: ["claude.weekly"], remaining: true, alerts: true, island: true, style: "compact" });
 });
 
 test("one choice decides whether the menu bar and the menu count what is left or used", () => {
@@ -176,16 +176,45 @@ test("a pinned limit has the letter that tells it from the others", () => {
   assert.deepEqual(letters("codex.weekly", "codex.fiveHour", "claude.weekly"), ["C", "X5", "X7"]);
 });
 
-test("the Dynamic Island has room for the name that a tile shortens", () => {
-  const name = (...ids) => {
-    const { storage } = hostStore();
+test("in the full style a pinned limit has its name", () => {
+  const { storage } = hostStore();
+  const names = (...ids) => {
+    menubar.unpinAll(storage);
     for (const id of ids) menubar.togglePin(storage, id);
-    return menubar.view(WEEKLY, true, storage, NOW).sample.name;
+    return menubar.view(WEEKLY, true, storage, NOW).status.meters.map(meter => meter.caption);
   };
-  assert.equal(name(), "Codex");
-  assert.equal(name("claude.weekly", "codex.weekly"), "Claude");
-  assert.equal(name("codex.weekly", "codex.fiveHour"), "5H");
-  assert.equal(name("codex.weekly"), "Codex");
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).status.style, "compact");
+  assert.equal(menubar.setStyle(storage, "full"), true);
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).status.style, "full");
+  // Told apart as the letters are. The limit the menu bar chose by itself has no name in
+  // either style.
+  assert.deepEqual(names(), [""]);
+  assert.deepEqual(names("claude.weekly", "fable.weekly", "codex.weekly"), ["Claude", "Fable", "Codex"]);
+  assert.deepEqual(names("codex.weekly", "codex.fiveHour"), ["5H", "7D"]);
+  assert.deepEqual(names("codex.weekly", "codex.fiveHour", "claude.weekly"), ["Claude", "Codex 5H", "Codex 7D"]);
+  // Changing it keeps the pins, and another setting keeps it.
+  menubar.setRemaining(storage, false);
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).status.style, "full");
+  menubar.setStyle(storage, "compact");
+  assert.deepEqual(menubar.view(WEEKLY, true, storage, NOW).status.meters.map(meter => meter.caption), ["C", "X5", "X7"]);
+  // Anything else is the style it starts with.
+  menubar.setStyle(storage, "wide");
+  assert.equal(menubar.view(WEEKLY, true, storage, NOW).status.style, "compact");
+});
+
+test("the Dynamic Island has the name in either style", () => {
+  for (const style of ["compact", "full"]) {
+    const name = (...ids) => {
+      const { storage } = hostStore();
+      menubar.setStyle(storage, style);
+      for (const id of ids) menubar.togglePin(storage, id);
+      return menubar.view(WEEKLY, true, storage, NOW).sample.name;
+    };
+    assert.equal(name(), "Codex");
+    assert.equal(name("claude.weekly", "codex.weekly"), "Claude");
+    assert.equal(name("codex.weekly", "codex.fiveHour"), "5H");
+    assert.equal(name("codex.weekly"), "Codex");
+  }
 });
 
 test("the menu bar holds three pins: a fourth replaces the one pinned longest ago", () => {
@@ -353,7 +382,7 @@ test("the view survives the JSON boundary the host reads it through", () => {
   const view = JSON.parse(menubar.viewJson(WEEKLY, true, storage, NOW));
   assert.deepEqual(view, JSON.parse(JSON.stringify(menubar.view(WEEKLY, true, storage, NOW))));
   // Nothing for a tooltip: the item in the menu bar has none.
-  assert.deepEqual(Object.keys(view.status).sort(), ["meters", "spoken"]);
+  assert.deepEqual(Object.keys(view.status).sort(), ["meters", "spoken", "style"]);
   assert.deepEqual(Object.keys(view.status.meters[0]).sort(), ["caption", "fraction", "pace", "remaining", "stale", "text", "tone"]);
   for (const item of view.groups.flatMap(group => group.items)) {
     assert.deepEqual(Object.keys(item).sort(), [
