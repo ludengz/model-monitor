@@ -162,7 +162,7 @@ final class IslandTests: XCTestCase {
     // MARK: Menu
 
     private func view(island: Bool = true, sample: Bool = true) throws -> MenuBarView {
-        let json = #"{"state":"empty","status":{"meters":[],"spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":true,"notify":true,"island":\#(island),"sample":\#(sample ? #"{"name":"Claude","level":0.5}"# : "null")}"#
+        let json = #"{"state":"empty","status":{"meters":[],"style":"compact","spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":true,"notify":true,"island":\#(island),"sample":\#(sample ? #"{"name":"Claude","level":0.5}"# : "null")}"#
         return try JSONDecoder().decode(MenuBarView.self, from: Data(json.utf8)).validated()
     }
 

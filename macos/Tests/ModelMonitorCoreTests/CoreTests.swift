@@ -69,7 +69,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(view.status.meters.map(\.text), ["40"])
         XCTAssertEqual(view.status.meters.map(\.remaining), [false])
         XCTAssertFalse(view.remaining)
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":[],"remaining":false,"alerts":true,"island":true}"#)
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"claude.weekly","pinnedAlso":[],"remaining":false,"alerts":true,"island":true,"style":"compact"}"#)
 
         // A second engine on the same store, as after a restart, reads the same choice.
         view = try XCTUnwrap(try makeEngine(store).view(snapshot: text, connected: true, now: now))
@@ -96,7 +96,7 @@ final class UsageEngineTests: XCTestCase {
         XCTAssertEqual(try view().status.meters.map(\.tone), [.calm, .warn])
         XCTAssertEqual(try view().status.meters.map(\.caption), ["C", "X"])
         XCTAssertEqual(try view().status.spoken, "Claude 7D 60% left, 30% more than an even pace; Codex 7D 70% left, 10% less than an even pace")
-        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true,"island":true}"#)
+        XCTAssertEqual(store.values["modelMonitor.prefs"], #"{"pinned":"codex.weekly","pinnedAlso":["claude.weekly"],"remaining":true,"alerts":true,"island":true,"style":"compact"}"#)
 
         // A third stands beside them.
         engine.togglePin("codex.fiveHour", shown: try view().pinned)
@@ -119,6 +119,13 @@ final class UsageEngineTests: XCTestCase {
         // One pinned limit keeps its letter, so that it is drawn as the tile it was in a pair.
         engine.togglePin("claude.weekly")
         XCTAssertEqual(try view().status.meters.map(\.caption), ["C"])
+
+        // The other style has the name.
+        XCTAssertEqual(try view().status.style, .compact)
+        engine.setStyle(.full)
+        XCTAssertNil(engine.lastError)
+        XCTAssertEqual(try view().status.style, .full)
+        XCTAssertEqual(try view().status.meters.map(\.caption), ["Claude"])
     }
 
     func testAnAlertIsHandedOverOnce() throws {
@@ -160,8 +167,8 @@ final class UsageEngineTests: XCTestCase {
     }
 
     func testValidationKeepsTheStatusItemDrawable() throws {
-        func view(_ meters: String, sample: String = "null") throws -> MenuBarView {
-            let json = #"{"state":"live","status":{"meters":[\#(meters)],"spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":false,"notify":true,"island":true,"sample":\#(sample)}"#
+        func view(_ meters: String, style: String = "compact", sample: String = "null") throws -> MenuBarView {
+            let json = #"{"state":"live","status":{"meters":[\#(meters)],"style":"\#(style)","spoken":""},"groups":[],"notes":[],"pinned":[],"remaining":false,"notify":true,"island":true,"sample":\#(sample)}"#
             return try JSONDecoder().decode(MenuBarView.self, from: Data(json.utf8)).validated()
         }
         func meter(_ text: String, fraction: Double = 0.5, pace: String = "0.5", caption: String = "") -> String {
@@ -184,6 +191,9 @@ final class UsageEngineTests: XCTestCase {
             XCTAssertEqual(meters.map(\.caption), [""], odd)
             XCTAssertEqual(meters.map(\.text), ["40"], odd)
         }
+        // The full style has room for a name, but not for any.
+        XCTAssertEqual(try view(meter("40", caption: "Codex 5H"), style: "full").status.meters.map(\.caption), ["Codex 5H"])
+        XCTAssertEqual(try view(meter("40", caption: "A name far too long"), style: "full").status.meters.map(\.caption), [""])
         // The refill on the island has a short plain name, and goes up to a full pill.
         XCTAssertEqual(try view("", sample: #"{"name":"Claude","level":7}"#).sample, Refill(name: "Claude", level: 1))
         for odd in ["<b>", "A name far too long", "Clàude"] {

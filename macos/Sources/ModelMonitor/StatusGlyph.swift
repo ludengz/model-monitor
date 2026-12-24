@@ -7,13 +7,13 @@ enum Palette {
     static let blue = dynamic(light: 0x0a7fe0, dark: 0x36a7ff)
     static let amber = dynamic(light: 0xc27c0e, dark: 0xf5bd65)
     static let red = dynamic(light: 0xd63b2f, dark: 0xff6b5e)
-    /// What a pinned limit is short of its pace, and the letter printed on it. It is a
-    /// block of colour as solid as the system's own, and needs a stronger amber than a thin
-    /// bar does.
-    static let tileAmber = dynamic(light: 0xc27c0e, dark: 0xff9f0a)
-    static let tileAmberLetter = dynamic(light: 0xffffff, dark: 0x1d1d1f)
+    /// The water of a pinned limit that is ahead of its pace, and the letter printed on it.
+    /// It is a block of colour as solid as the system's own, and needs a stronger amber than
+    /// a thin bar does.
+    static let pinAmber = dynamic(light: 0xc27c0e, dark: 0xff9f0a)
+    static let pinAmberText = dynamic(light: 0xffffff, dark: 0x1d1d1f)
     /// The ground of a pinned limit that is nearly used up, under a white letter.
-    static let tileRed = dynamic(light: 0xd63b2f, dark: 0xd92d20)
+    static let pinRed = dynamic(light: 0xd63b2f, dark: 0xd92d20)
 
     static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
@@ -41,33 +41,36 @@ enum Palette {
 /// Draws the status item. The limit the menu bar chose by itself is a number over a
 /// hairline level bar with its pace mark, the menu bar counterpart of the Windows tray
 /// tile (desktop/IconArt.cs), as wide as an ordinary menu bar icon. Pinned limits, up
-/// to three, have no number: each is a small tile with a letter in it, filled from below
-/// like a vessel with what is left (or used, when that is chosen), side by side in the order
-/// the menu lists them. The part of the water that is more than an even pace would have left
-/// is lighter, and what is missing to it is amber. While usage is within its pace the image
-/// is a template, tinted by the menu bar like every system item; colour appears only for a
-/// limit that is ahead of its pace (amber) or nearly used up (red).
+/// to three, have no number: each is a solid shape filled like a vessel with what is left
+/// (or used, when that is chosen), side by side in the order the menu lists them. In the
+/// compact style it is a small tile with a letter in it that fills from below, in the full
+/// style a pill with the name that fills from the left. While usage is within its pace the
+/// image is a template, tinted by the menu bar like every system item; colour appears only
+/// for a limit that is ahead of its pace (amber) or nearly used up (red).
 enum StatusGlyph {
     /// The number over its bar, and the brand mark: as tall as an ordinary icon.
     static let height: CGFloat = 18
     /// Pinned limits take the height the menu bar gives an item
-    /// (NSStatusBar.system.thickness), with the tile in the middle.
-    private static let tileImageHeight: CGFloat = 22
+    /// (NSStatusBar.system.thickness), with their shapes in the middle.
+    private static let pinnedHeight: CGFloat = 22
 
     /// One limit as it is drawn, and no more than that: two readings with the same picture
     /// are equal, and the item is not drawn again for the second.
     struct Meter: Equatable {
-        /// The letter in the tile of a pinned limit ("C", "7"). Empty for the limit the menu
-        /// bar chose by itself, which is a number.
+        /// The letter ("C", "7") or the name ("Claude", "7D") of a pinned limit. Empty for
+        /// the limit the menu bar chose by itself, which is a number.
         let caption: String
-        /// The number. A tile has none.
+        /// The number. A pinned limit has none.
         let text: String
-        /// The level. That of a tile is a whole number of points, as a share of its height.
-        let fraction: CGFloat
-        /// Where an even pace would have the level. A tile has none while it is about there,
-        /// or while the limit is nearly used up.
+        /// The level. As a part of a Content, that of a pinned limit is a whole number of
+        /// points, as a share of the length of its shape.
+        fileprivate(set) var fraction: CGFloat
+        /// Where the pace mark stands under a number. A pinned limit has no mark, so it has
+        /// no place for one: a pace that moves unseen is no new picture.
         let pace: CGFloat?
-        /// Of a tile, only whether the limit is nearly used up.
+        /// Of a pinned limit: used faster than an even pace, by as much as it says in colour.
+        let isAhead: Bool
+        /// Of a pinned limit, only whether it is nearly used up.
         let tone: MenuBarView.Tone
         /// Out of date: the picture is faded.
         let stale: Bool
@@ -85,46 +88,51 @@ enum StatusGlyph {
             self.caption = caption
             self.stale = stale
             self.remaining = remaining
+            self.fraction = fraction
             // The pace moves with the clock (ten seconds of a week is a sixty-thousandth of
-            // it) but is drawn to the nearest half point of a bar, or point of a tile. Kept as
-            // it is drawn, a reading whose pace has not moved is the same picture.
+            // it) but is drawn to the nearest half point of a bar. Kept as it is drawn, a
+            // reading that does not move it is the same picture.
             if caption.isEmpty {
                 self.text = text
                 self.tone = tone
-                self.fraction = fraction
                 self.pace = pace.map { ($0 * StatusGlyph.paceSteps).rounded() / StatusGlyph.paceSteps }
+                isAhead = false
             } else {
                 self.text = ""
                 self.tone = tone == .critical ? .critical : .calm
-                let level = StatusGlyph.tileLevel(fraction)
-                self.fraction = level / StatusGlyph.tileHeight
-                self.pace = tone == .critical ? nil : StatusGlyph.tilePace(pace, for: fraction, at: level).map { $0 / StatusGlyph.tileHeight }
+                self.pace = nil
+                // Compared as they are read: two levels a hair apart can round to different
+                // points, and two that are not can round to one.
+                isAhead = tone != .critical && pace.map { (remaining ? $0 - fraction : fraction - $0) >= StatusGlyph.paceTolerance } ?? false
             }
         }
 
-        /// Used faster than an even pace, by as much as a tile shows.
-        fileprivate var isAhead: Bool {
-            pace.map { remaining ? $0 > fraction : $0 < fraction } ?? false
-        }
-
-        /// Whether the tile has a colour of its own.
+        /// Whether a pinned limit has a colour of its own.
         fileprivate var isColoured: Bool { tone == .critical || isAhead }
     }
 
     /// The picture: its meters from left to right. None is the brand mark.
     struct Content: Equatable {
-        var meters: [Meter]
+        let meters: [Meter]
+        /// How the pinned limits among them are drawn.
+        let style: MenuBarView.Style
 
         init(_ status: MenuBarView.Status) {
-            self.init(status.meters.map { Meter($0) })
+            self.init(status.meters.map { Meter($0) }, style: status.style)
         }
 
-        init(_ meters: [Meter]) {
-            self.meters = meters
+        init(_ meters: [Meter], style: MenuBarView.Style = .compact) {
+            self.style = style
+            let length = style == .compact ? StatusGlyph.tileHeight : StatusGlyph.pillWidth(of: meters)
+            self.meters = meters.map { meter in
+                var meter = meter
+                if !meter.caption.isEmpty { meter.fraction = StatusGlyph.filled(meter.fraction, of: length) / length }
+                return meter
+            }
         }
 
-        /// Whether the meters are drawn as tiles: several always are, and so is one that has
-        /// a caption. One without is the number over its bar.
+        /// Whether the meters are drawn as pinned limits: several always are, and so is one
+        /// that has a caption. One without is the number over its bar.
         var isCaptioned: Bool {
             meters.count > 1 || meters.first?.caption.isEmpty == false
         }
@@ -149,11 +157,23 @@ enum StatusGlyph {
     private static let paceSteps = minimumWidth * 2
     private static let fontSize: CGFloat = 12
 
-    // Pinned limits (design 8b, "Menu Bar Glyphs" on claude.ai). Each is a tile as tall as
-    // the image leaves room for, 2 pt clear of it above and below, on a ground that shows
-    // where the tile ends on any wallpaper. It fills from below, so tiles of one height
-    // compare by eye whatever their width. All but the corners and the rim is on whole points.
-    private static let tileY: CGFloat = 2
+    // Pinned limits, in both styles 18 pt tall, 2 pt clear of the image above and below, with
+    // the text at one height and water of one colour to a whole point.
+    private static let pinY: CGFloat = 2
+    /// The least that is drawn of a level above nothing. Less of it would be lost in the
+    /// round corners.
+    private static let minimumWater: CGFloat = 2
+    /// How far ahead of an even pace a limit may be, as a share of the window, before it
+    /// turns amber. A week makes up for this much in seven hours.
+    private static let paceTolerance: CGFloat = 0.04
+
+    // Full: pills with their names (NamePill), clear inside an outline where they are empty.
+    // Two levels are compared by eye, so every pill is as wide as the longest name needs.
+    private static let pillGap: CGFloat = 6
+
+    // Compact (design 8b, "Menu Bar Glyphs" on claude.ai, with water of one colour): tiles on
+    // a ground that shows where they end on any wallpaper. They fill from below, so tiles of
+    // one height compare by eye whatever their width.
     private static let tileHeight: CGFloat = 18
     private static let tileWidth: CGFloat = 14
     /// What a tile adds to a caption that is wider than one letter, half on each side.
@@ -161,48 +181,33 @@ enum StatusGlyph {
     /// With the continuous curve of the system's icons, not an arc.
     private static let tileRadius: CGFloat = 4.5
     private static let tileGap: CGFloat = 4
-    /// The ground of a tile, the rim inside its edge, and water beyond the pace, as shares of
-    /// the menu bar's ink. A template carries them as its alpha, so one image does for a
-    /// light and a dark menu bar.
+    /// The ground of a tile and the rim inside its edge, as shares of the menu bar's ink. A
+    /// template carries them as its alpha, so one image does for a light and a dark menu bar.
     private static let groundStrength: CGFloat = 0.25
     private static let rimStrength: CGFloat = 0.3
-    private static let spareStrength: CGFloat = 0.55
-    /// The first two when the system increases contrast.
+    /// The same when the system increases contrast.
     private static let strongGround: CGFloat = 0.4
     private static let strongRim: CGFloat = 0.6
+    private static let strongOutline: CGFloat = 0.8
     /// One pixel of a Retina display. On another it would be a blurred point, and is left out.
     private static let rimWidth: CGFloat = 0.5
     private static let letterFont = NSFont.systemFont(ofSize: 12, weight: .bold)
-    /// Puts capitals 8.5 pt tall in the middle of the tile.
-    private static let letterBaseline: CGFloat = 7
-    /// The least that is drawn of a level above nothing. Less of it would be lost in the
-    /// round corners.
-    private static let minimumWater: CGFloat = 2
-    /// How far a limit may be from an even pace, as a share of the window, before its tile
-    /// shows it. Two levels a hair apart can round to different points, and the amber would
-    /// come and go with the clock. A week makes up for this much in seven hours.
-    private static let paceTolerance: CGFloat = 0.04
 
-    /// How high the water in a tile stands, in points.
-    private static func tileLevel(_ fraction: CGFloat) -> CGFloat {
-        fraction > 0 ? max(minimumWater, (min(1, fraction) * tileHeight).rounded()) : 0
+    /// How far the water in a shape of this length comes, in points.
+    private static func filled(_ fraction: CGFloat, of length: CGFloat) -> CGFloat {
+        fraction > 0 ? max(minimumWater, (min(1, fraction) * length).rounded()) : 0
     }
 
-    /// How high an even pace is in a tile, in points. nil: the level is about there. Further
-    /// from it than the tolerance it is always a point away or more, so that whether a tile
-    /// is amber never depends on the rounding.
-    private static func tilePace(_ pace: CGFloat?, for fraction: CGFloat, at level: CGFloat) -> CGFloat? {
-        guard let pace, abs(pace - fraction) >= paceTolerance else { return nil }
-        let height = (min(1, max(0, pace)) * tileHeight).rounded()
-        return pace > fraction ? max(height, level + 1) : min(max(minimumWater, height), level - 1)
+    private static func pillWidth(of meters: [Meter]) -> CGFloat {
+        NamePill.width(for: meters.map { NamePill.name($0.caption, in: .black).size().width }.max() ?? 0)
     }
 
-    /// contrast: the system is set to increase it. water: the tiles while their levels are
-    /// moving (TileFlow), one for each meter. nil: at rest, as they are for all but a second
+    /// contrast: the system is set to increase it. water: the pinned limits while their levels are
+    /// moving (PinFlow), one for each meter. nil: at rest, as they are for all but a second
     /// after a reading that changed one.
-    static func image(for content: Content, appearance: NSAppearance, contrast: Bool = false, water: [TileFlow.Water?]? = nil) -> NSImage {
+    static func image(for content: Content, appearance: NSAppearance, contrast: Bool = false, water: [PinFlow.Water?]? = nil) -> NSImage {
         guard let first = content.meters.first else { return brand() }
-        return content.isCaptioned ? tiles(content.meters, appearance: appearance, contrast: contrast, water: water) : number(first, appearance: appearance)
+        return content.isCaptioned ? pinned(content, appearance: appearance, contrast: contrast, water: water) : number(first, appearance: appearance)
     }
 
     // Both kinds of image are templates, drawn in black and tinted by the menu bar, until
@@ -223,17 +228,27 @@ enum StatusGlyph {
         return image
     }
 
-    private static func tiles(_ meters: [Meter], appearance: NSAppearance, contrast: Bool, water: [TileFlow.Water?]?) -> NSImage {
-        let coloured = meters.contains(where: \.isColoured)
+    private static func pinned(_ content: Content, appearance: NSAppearance, contrast: Bool, water: [PinFlow.Water?]?) -> NSImage {
+        let coloured = content.meters.contains(where: \.isColoured)
         let ink = Palette.color(coloured && Palette.isDark(appearance) ? 0xffffff : 0x000000)
-        let tiles = meters.map { Tile($0, ink: ink, contrast: contrast, appearance: appearance) }
-        let width = tiles.reduce(-tileGap) { $0 + $1.width + tileGap }
-        let image = NSImage(size: NSSize(width: width, height: tileImageHeight), flipped: false) { _ in
+        let look = Look(ink: ink, contrast: contrast, appearance: appearance)
+        let pins: [Pin], gap: CGFloat
+        switch content.style {
+        case .compact:
+            pins = content.meters.map { Pin(tile: $0, look) }
+            gap = tileGap
+        case .full:
+            let width = pillWidth(of: content.meters)
+            pins = content.meters.map { Pin(pill: $0, width: width, look) }
+            gap = pillGap
+        }
+        let width = pins.reduce(-gap) { $0 + $1.width + gap }
+        let image = NSImage(size: NSSize(width: width, height: pinnedHeight), flipped: false) { _ in
             var x: CGFloat = 0
-            for (index, tile) in tiles.enumerated() {
+            for (index, pin) in pins.enumerated() {
                 let moving = water.flatMap { index < $0.count ? $0[index] : nil }
-                draw(faded: tile.isStale) { tile.draw(at: x, water: moving) }
-                x += tile.width + tileGap
+                draw(faded: pin.isStale) { pin.draw(at: x, water: moving) }
+                x += pin.width + gap
             }
             return true
         }
@@ -319,147 +334,172 @@ enum StatusGlyph {
         }
     }
 
-    /// A pinned limit, measured and inked. Its water and its pace part it into up to four:
-    /// in the water or above it, and below the pace or beyond it. Each has its share of the
-    /// letter.
-    private struct Tile {
-        /// What one part is made of.
+    /// What all pinned limits of one image are drawn with.
+    private struct Look {
+        /// The menu bar's own ink.
+        let ink: NSColor
+        let contrast: Bool
+        let appearance: NSAppearance
+
+        func resolve(_ color: NSColor) -> NSColor { Palette.resolve(color, for: appearance) }
+    }
+
+    /// A pinned limit, measured and inked: a tile or a pill filled to its level. The water and
+    /// what is empty beyond it each have their share of the text.
+    private struct Pin {
+        /// What one of the two is made of.
         private struct Paint {
-            /// Laid over the ground. nil: nothing is, and the ground shows.
+            /// nil: nothing is laid here, and the ground shows, or the menu bar.
             var fill: NSColor?
-            /// The letter on this part. nil: cut out of the fill, so that the ground shows
+            /// The edge of a pill where it is empty.
+            var outline: NSColor?
+            /// The text on this part. nil: cut out of the fill, so that what is under it shows
             /// through.
-            var letter: NSAttributedString?
+            var text: NSAttributedString?
         }
 
         let isStale: Bool
         let width: CGFloat
+        private let style: MenuBarView.Style
         private let level: CGFloat
-        private let pace: CGFloat?
-        private let ground: NSColor
-        /// nil: none.
+        /// Under all of a tile, and the rim inside its edge. nil: none.
+        private let ground: NSColor?
         private let rim: NSColor?
-        private let letter: NSAttributedString
-        /// Where the letter starts, from the left edge of the tile.
-        private let letterX: CGFloat
+        private let text: NSAttributedString
+        /// Where the text starts, from the left edge.
+        private let textX: CGFloat
         private let water: Paint
-        /// Water beyond the pace, and the way from the water up to the pace.
-        private let beyond: Paint
-        private let short: Paint
         private let empty: Paint
 
-        init(_ meter: Meter, ink: NSColor, contrast: Bool, appearance: NSAppearance) {
+        init(tile meter: Meter, _ look: Look) {
             func letter(in color: NSColor) -> NSAttributedString {
                 NSAttributedString(string: meter.caption, attributes: [.font: StatusGlyph.letterFont, .foregroundColor: color])
             }
-            func resolve(_ color: NSColor) -> NSColor { Palette.resolve(color, for: appearance) }
+            style = .compact
             isStale = meter.stale
             level = meter.fraction
-            pace = meter.pace
-            self.letter = letter(in: ink)
+            text = letter(in: look.ink)
             // Centred by the letter as it is seen, with its left edge on a half point: the
             // stem of an F is then sharp.
-            let seen = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(self.letter), .useGlyphPathBounds)
+            let seen = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(text), .useGlyphPathBounds)
             let seenWidth = meter.caption.isEmpty ? 0 : seen.width
             width = seenWidth + StatusGlyph.tilePadding / 2 <= StatusGlyph.tileWidth ? StatusGlyph.tileWidth : (seenWidth + StatusGlyph.tilePadding).rounded(.up)
-            letterX = meter.caption.isEmpty ? 0 : ((width - seenWidth) / 2 * 2).rounded() / 2 - seen.minX
+            textX = meter.caption.isEmpty ? 0 : ((width - seenWidth) / 2 * 2).rounded() / 2 - seen.minX
 
             if meter.tone == .critical {
-                // Red is the part that is used and white what is left, whichever way the
-                // level counts. The letter is out of reach of so little white, except while
-                // the water is on its way: there it is red.
-                let red = resolve(Palette.tileRed), white = Palette.color(0xffffff)
-                let used = Paint(letter: letter(in: white)), left = Paint(fill: white, letter: letter(in: red))
-                ground = red
+                var (used, left) = Self.critical(look, letter)
+                // Red is the ground, and not laid over it once more: twice, the round corners
+                // came out heavier than those of the tile beside it.
+                ground = used.fill
+                used.fill = nil
                 rim = nil
                 water = meter.remaining ? left : used
-                beyond = water
                 empty = meter.remaining ? used : left
-                short = empty
             } else {
-                ground = ink.withAlphaComponent(contrast ? StatusGlyph.strongGround : StatusGlyph.groundStrength)
-                rim = ink.withAlphaComponent(contrast ? StatusGlyph.strongRim : StatusGlyph.rimStrength)
-                water = Paint(fill: ink)
-                empty = Paint(letter: self.letter)
-                let spare = Paint(fill: ink.withAlphaComponent(StatusGlyph.spareStrength))
-                let amber = Paint(fill: resolve(Palette.tileAmber), letter: letter(in: resolve(Palette.tileAmberLetter)))
-                // Used too fast, what is left falls short of the pace, and what is used goes
-                // beyond it. While the water is on its way it can be on the other side of the
-                // pace from where it will rest, and the amber waits until it is not: the image
-                // may be a template.
-                switch (meter.pace == nil, meter.remaining) {
-                case (true, _): (beyond, short) = (water, empty)
-                case (false, true): (beyond, short) = (spare, meter.isAhead ? amber : empty)
-                case (false, false): (beyond, short) = (meter.isAhead ? amber : water, spare)
-                }
+                ground = look.ink.withAlphaComponent(look.contrast ? StatusGlyph.strongGround : StatusGlyph.groundStrength)
+                rim = look.ink.withAlphaComponent(look.contrast ? StatusGlyph.strongRim : StatusGlyph.rimStrength)
+                water = Self.water(meter, look, letter)
+                empty = Paint(text: text)
             }
+        }
+
+        init(pill meter: Meter, width: CGFloat, _ look: Look) {
+            func name(in color: NSColor) -> NSAttributedString { NamePill.name(meter.caption, in: color) }
+            style = .full
+            isStale = meter.stale
+            level = meter.fraction
+            self.width = width
+            text = name(in: look.ink)
+            textX = NamePill.nameX(for: text.size().width, in: width)
+            ground = nil
+            rim = nil
+            let clear = Paint(outline: look.ink.withAlphaComponent(look.contrast ? StatusGlyph.strongOutline : NamePill.outlineStrength), text: text)
+            if meter.tone == .critical {
+                let (used, left) = Self.critical(look, name)
+                water = meter.remaining ? left : used
+                empty = meter.remaining ? used : clear
+            } else {
+                water = Self.water(meter, look, name)
+                empty = clear
+            }
+        }
+
+        /// Red is the part that is used and white what is left, whichever way the level
+        /// counts. The text is mostly out of reach of so little white; where it is not, it is
+        /// red.
+        private static func critical(_ look: Look, _ text: (NSColor) -> NSAttributedString) -> (used: Paint, left: Paint) {
+            let red = look.resolve(Palette.pinRed), white = Palette.color(0xffffff)
+            return (Paint(fill: red, text: text(white)), Paint(fill: white, text: text(red)))
+        }
+
+        private static func water(_ meter: Meter, _ look: Look, _ text: (NSColor) -> NSAttributedString) -> Paint {
+            meter.isAhead ? Paint(fill: look.resolve(Palette.pinAmber), text: text(look.resolve(Palette.pinAmberText))) : Paint(fill: look.ink)
         }
 
         /// water: where the level is while it moves. nil: at rest.
-        func draw(at x: CGFloat, water moving: TileFlow.Water?) {
+        func draw(at x: CGFloat, water moving: PinFlow.Water?) {
             guard let context = NSGraphicsContext.current?.cgContext else { return }
-            let tile = NSRect(x: x, y: StatusGlyph.tileY, width: width, height: StatusGlyph.tileHeight)
-            let shape = Path(roundedRect: tile, cornerRadius: StatusGlyph.tileRadius, style: .continuous).cgPath
+            let level = moving?.level ?? self.level, ripple = moving?.ripple ?? 0, phase = moving?.phase ?? 0
             context.saveGState()
             defer { context.restoreGState() }
-            context.addPath(shape)
-            context.clip()
-            ground.setFill()
-            tile.fill(using: .sourceOver)
-            if let rim, abs(context.userSpaceToDeviceSpaceTransform.a) >= 2 {
-                // Twice as wide, because the outer half of the line is clipped away.
+            let pin: NSRect, wet: NSBezierPath
+            switch style {
+            case .compact:
+                pin = NSRect(x: x, y: StatusGlyph.pinY, width: width, height: StatusGlyph.tileHeight)
+                wet = Wave.fill(of: pin, upTo: pin.minY + level * pin.height, height: ripple, phase: phase)
+                let shape = Path(roundedRect: pin, cornerRadius: StatusGlyph.tileRadius, style: .continuous).cgPath
                 context.addPath(shape)
-                context.setLineWidth(2 * StatusGlyph.rimWidth)
-                context.setStrokeColor(rim.cgColor)
-                context.strokePath()
+                context.clip()
+                if let ground {
+                    ground.setFill()
+                    pin.fill(using: .sourceOver)
+                }
+                if let rim, abs(context.userSpaceToDeviceSpaceTransform.a) >= 2 {
+                    // Twice as wide, because the outer half of the line is clipped away.
+                    context.addPath(shape)
+                    context.setLineWidth(2 * StatusGlyph.rimWidth)
+                    context.setStrokeColor(rim.cgColor)
+                    context.strokePath()
+                }
+            case .full:
+                pin = NSRect(x: x, y: StatusGlyph.pinY, width: width, height: NamePill.height)
+                wet = Wave.fill(of: pin, to: pin.minX + level * pin.width, height: ripple, phase: phase)
+                NamePill.shape(in: pin).addClip()
             }
-
-            let surface = tile.minY + (moving?.level ?? level) * tile.height
-            let wet = Wave.fill(of: tile, upTo: surface, height: moving?.ripple ?? 0, phase: moving?.phase ?? 0)
-            let dry = NSBezierPath(rect: tile.insetBy(dx: -4, dy: -4))
+            let dry = NSBezierPath(rect: pin.insetBy(dx: -4, dy: -4))
             dry.append(wet)
             dry.windingRule = .evenOdd
-            // Without a pace all of the tile counts as below it, and nothing falls short.
-            let (below, above) = tile.divided(atDistance: (pace ?? 1) * tile.height, from: .minYEdge)
-            // Water on its way up has not reached its level yet, which is not a shortfall: up
-            // to there the tile is empty. Drawn as one, every start of the app began with a
-            // block of amber.
-            let reached = level * tile.height - (moving?.ripple ?? 0)
-            let (coming, missing) = below.divided(atDistance: min(below.height, max(0, reached)), from: .minYEdge)
-            lay(water, on: tile, within: wet, below)
-            lay(beyond, on: tile, within: wet, above)
-            lay(empty, on: tile, within: dry, coming)
-            lay(short, on: tile, within: dry, missing)
-            lay(empty, on: tile, within: dry, above)
+            lay(water, on: pin, within: wet)
+            lay(empty, on: pin, within: dry)
         }
 
-        /// Draws what lies both in the shape and in the band.
-        private func lay(_ paint: Paint, on tile: NSRect, within shape: NSBezierPath, _ band: NSRect) {
-            guard band.height > 0 else { return }
+        /// Draws the part of the pin that lies in the shape.
+        private func lay(_ paint: Paint, on pin: NSRect, within shape: NSBezierPath) {
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             shape.addClip()
-            band.clip()
             // Without a line fragment the origin is the baseline itself. draw(at:) starts
-            // from the corner of the line, which it rounds, and set the letter half a point high.
-            let origin = NSRect(x: tile.minX + letterX, y: StatusGlyph.letterBaseline, width: 0, height: 0)
+            // from the corner of the line, which it rounds, and set the text half a point high.
+            let origin = NSRect(x: pin.minX + textX, y: pin.minY + NamePill.nameRise, width: 0, height: 0)
             func fill() {
-                guard let colour = paint.fill else { return }
-                colour.setFill()
-                tile.fill(using: .sourceOver)
+                if let colour = paint.fill {
+                    colour.setFill()
+                    pin.fill(using: .sourceOver)
+                }
+                if let colour = paint.outline { NamePill.drawOutline(of: pin, color: colour) }
             }
-            if let letter = paint.letter {
+            if let text = paint.text {
                 fill()
-                letter.draw(with: origin, options: [])
+                text.draw(with: origin, options: [])
             } else {
-                // In a layer of its own, so that the letter is erased from the fill and never
+                // In a layer of its own, so that the text is erased from the fill and never
                 // from the ground, or from what is behind the image: NSImage sees to that when
                 // it draws itself, but its representation does not, and the system draws the
                 // menu bar.
                 StatusGlyph.layer(alpha: 1) { context in
                     fill()
                     context.setBlendMode(.destinationOut)
-                    letter.draw(with: origin, options: [])
+                    text.draw(with: origin, options: [])
                 }
             }
         }

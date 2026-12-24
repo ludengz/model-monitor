@@ -32,13 +32,13 @@ enum Wave {
     }
 }
 
-/// The water in the tiles of the menu bar on its way from one reading to the next: it rises
-/// or falls to the new level and comes to rest. Like RefillTimeline it holds no state, so any
+/// The water in the pinned limits of the menu bar on its way from one reading to the next: it
+/// runs to the new level and comes to rest. Like RefillTimeline it holds no state, so any
 /// moment can be drawn, tested and saved by itself.
-struct TileFlow: Equatable {
-    /// One tile in motion.
+struct PinFlow: Equatable {
+    /// One pinned limit in motion.
     struct Water: Equatable {
-        /// How full the tile is, as a share of its height.
+        /// How full it is, as a share of its length.
         var level: CGFloat
         /// How high its waves are, in points.
         var ripple: CGFloat
@@ -53,10 +53,11 @@ struct TileFlow: Equatable {
 
     static let duration: TimeInterval = 1.4
     private static let height: CGFloat = 1.5
-    /// nil: a tile whose level stays where it is, and which keeps still.
+    /// nil: one whose level stays where it is, and which keeps still.
     private let ways: [Way?]
 
-    /// levels: how full each tile is now, by its letter. One that is new fills up from empty.
+    /// levels: how full each is now, by its letter or name. One that is new fills up from
+    /// empty, and so do all of them when the style changes.
     /// nil when no level moves by as much as shows.
     init?(from levels: [String: CGFloat], to content: StatusGlyph.Content) {
         guard content.isCaptioned else { return nil }
@@ -67,7 +68,7 @@ struct TileFlow: Equatable {
         if ways.allSatisfy({ $0 == nil }) { return nil }
     }
 
-    /// One for each tile. nil: it is at rest.
+    /// One for each pinned limit. nil: it is at rest.
     func water(at time: TimeInterval) -> [Water?] {
         guard time < Self.duration else { return ways.map { _ in nil } }
         let time = max(0, time)
@@ -79,35 +80,35 @@ struct TileFlow: Equatable {
     }
 }
 
-/// Plays a TileFlow whenever a reading moves a level. Between readings nothing runs: an idle
+/// Plays a PinFlow whenever a reading moves a level. Between readings nothing runs: an idle
 /// menu bar item must not be drawn.
-final class TileWater {
+final class PinWater {
     private static let framesPerSecond: Double = 30
-    /// How full each tile is on screen, by its letter.
+    /// How full each pinned limit is on screen, by its letter or name.
     private var levels: [String: CGFloat] = [:]
     private var timer: Timer?
 
     /// Shows a content that is not on screen yet. draw is called with the water of each
     /// moment, and last, or at once when nothing moves, with nil for the picture at rest.
-    func show(_ content: StatusGlyph.Content, moves: Bool = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, draw: @escaping ([TileFlow.Water?]?) -> Void) {
+    func show(_ content: StatusGlyph.Content, moves: Bool = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, draw: @escaping ([PinFlow.Water?]?) -> Void) {
         stop()
-        let tiles = content.isCaptioned ? content.meters : []
-        let letters = tiles.map(\.caption)
-        let rest = Dictionary(zip(letters, tiles.map(\.fraction)), uniquingKeysWith: { first, _ in first })
-        let flow = moves ? TileFlow(from: levels, to: content) : nil
+        let pins = content.isCaptioned ? content.meters : []
+        let captions = pins.map(\.caption)
+        let rest = Dictionary(zip(captions, pins.map(\.fraction)), uniquingKeysWith: { first, _ in first })
+        let flow = moves ? PinFlow(from: levels, to: content) : nil
         levels = rest
         guard let flow else { return draw(nil) }
         let start = ProcessInfo.processInfo.systemUptime
         func step() {
             let time = ProcessInfo.processInfo.systemUptime - start
-            guard time < TileFlow.duration else {
+            guard time < PinFlow.duration else {
                 stop()
                 levels = rest
                 return draw(nil)
             }
             let water = flow.water(at: time)
             // Where it is now is where the next reading finds it, should one come meanwhile.
-            for (letter, water) in zip(letters, water) { levels[letter] = water?.level ?? rest[letter] }
+            for (caption, water) in zip(captions, water) { levels[caption] = water?.level ?? rest[caption] }
             draw(water)
         }
         let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { _ in step() }

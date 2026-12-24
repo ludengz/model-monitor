@@ -12,15 +12,19 @@ enum Preview {
         ("dark", .darkAqua, 0x23262b, 0x2b2d32),
     ]
 
+    private static let styles: [(MenuBarView.Style, suffix: String)] = [(.compact, ""), (.full, "-full")]
+
     static func render(to directory: String, snapshots: [String]) -> Bool {
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return false }
         var ok = true
         for look in appearances {
             guard let appearance = NSAppearance(named: look.appearance) else { continue }
-            ok = write(gallery(appearance: appearance, background: look.bar), to: folder.appendingPathComponent("status-\(look.name).png")) && ok
+            for (style, suffix) in styles {
+                ok = write(gallery(style, appearance: appearance, background: look.bar), to: folder.appendingPathComponent("status\(suffix)-\(look.name).png")) && ok
+            }
         }
-        ok = write(water(), to: folder.appendingPathComponent("water.png")) && ok
+        for (style, suffix) in styles { ok = write(water(style), to: folder.appendingPathComponent("water\(suffix).png")) && ok }
         ok = write(island(), to: folder.appendingPathComponent("island.png")) && ok
         guard !snapshots.isEmpty else { return ok }
         guard let resources = Resources.locate(),
@@ -35,11 +39,12 @@ enum Preview {
             // Drawn as of the moment the snapshot was taken, so a saved one stays fresh.
             let now = takenAt(text) ?? Date()
             // As the menu bar would choose, with the first limit pinned, with the first
-            // three side by side, and with two of them counting what is used.
-            for (suffix, remaining, pins) in [("", true, 0), ("-one", true, 1), ("-three", true, 3), ("-used", false, 2)] {
+            // three side by side in both styles, and with two of them counting what is used.
+            for (suffix, remaining, pins, style) in [("", true, 0, .compact), ("-one", true, 1, .compact), ("-three", true, 3, .compact), ("-three-full", true, 3, .full), ("-used", false, 2, .compact)] as [(String, Bool, Int, MenuBarView.Style)] {
                 let store = MemoryStore()
                 guard let engine = try? UsageEngine(modelSource: model, menuSource: menu, store: store) else { return false }
                 engine.setRemaining(remaining)
+                engine.setStyle(style)
                 guard var view = engine.view(snapshot: text, connected: true, now: now) else { ok = false; continue }
                 for id in view.groups.flatMap(\.items).prefix(pins).map(\.id) { engine.togglePin(id) }
                 if pins > 0 { view = engine.view(snapshot: text, connected: true, now: now) ?? view }
@@ -68,13 +73,14 @@ enum Preview {
     }
 
     /// The status item in each of its states, on a strip the colour of a menu bar.
-    private static func gallery(appearance: NSAppearance, background: UInt32) -> Data? {
+    private static func gallery(_ style: MenuBarView.Style, appearance: NSAppearance, background: UInt32) -> Data? {
         func number(_ text: String, _ fraction: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false) -> StatusGlyph.Content {
             .init([.init(text: text, fraction: fraction, pace: pace, tone: tone, stale: stale)])
         }
-        func tile(_ letter: String, _ level: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
-            .init(caption: letter, text: "", fraction: level, pace: pace, tone: tone, stale: stale, remaining: remaining)
+        func pin(_ letter: String, _ level: CGFloat, _ pace: CGFloat?, _ tone: MenuBarView.Tone, stale: Bool = false, remaining: Bool = true) -> StatusGlyph.Meter {
+            .init(caption: caption(letter, style), text: "", fraction: level, pace: pace, tone: tone, stale: stale, remaining: remaining)
         }
+        func pinned(_ meters: StatusGlyph.Meter...) -> StatusGlyph.Content { .init(meters, style: style) }
         let states: [StatusGlyph.Content] = [
             .init([]),
             number("7", 0.07, 0.3, .calm),
@@ -84,21 +90,21 @@ enum Preview {
             number("91", 0.91, 0.6, .critical),
             number("100", 1, 0.9, .critical),
             number("30", 0.30, 0.2, .calm, stale: true),
-            // Pinned limits: one short of its pace and one with some to spare, both with some
-            // to spare (a template), both on their pace, one nearly used up, three, out of
-            // date, and one alone that is too young for a pace.
-            .init([tile("C", 0.26, 0.40, .warn), tile("F", 0.70, 0.58, .calm)]),
-            .init([tile("C", 0.59, 0.40, .calm), tile("F", 0.70, 0.58, .calm)]),
-            .init([tile("C", 0.41, 0.40, .calm), tile("F", 0.57, 0.58, .calm)]),
-            .init([tile("5", 0.07, 0.38, .critical), tile("7", 0.60, 0.45, .calm)]),
-            .init([tile("C", 0.26, 0.40, .warn), tile("F", 0.70, 0.58, .calm), tile("X", 0.48, 0.50, .warn)]),
-            .init([tile("C", 0.26, 0.40, .warn, stale: true), tile("F", 0.70, 0.58, .calm, stale: true)]),
-            .init([tile("C", 0.98, nil, .calm)]),
+            // Pinned limits: one ahead of its pace and one within it, both within it (a
+            // template), both on it, one nearly used up, three, out of date, and one alone
+            // that is too young for a pace.
+            pinned(pin("C", 0.26, 0.40, .warn), pin("F", 0.70, 0.58, .calm)),
+            pinned(pin("C", 0.59, 0.40, .calm), pin("F", 0.70, 0.58, .calm)),
+            pinned(pin("C", 0.41, 0.40, .calm), pin("F", 0.57, 0.58, .calm)),
+            pinned(pin("5", 0.07, 0.38, .critical), pin("7", 0.60, 0.45, .calm)),
+            pinned(pin("C", 0.26, 0.40, .warn), pin("F", 0.70, 0.58, .calm), pin("X", 0.48, 0.50, .warn)),
+            pinned(pin("C", 0.26, 0.40, .warn, stale: true), pin("F", 0.70, 0.58, .calm, stale: true)),
+            pinned(pin("C", 0.98, nil, .calm)),
             // Two limits of one provider beside another's.
-            .init([tile("C", 0.62, 0.45, .calm), tile("X5", 0.88, 0.5, .calm), tile("X7", 0.70, 0.58, .calm)]),
+            pinned(pin("C", 0.62, 0.45, .calm), pin("X5", 0.88, 0.5, .calm), pin("X7", 0.70, 0.58, .calm)),
             // The same limits counted as what is used.
-            .init([tile("C", 0.74, 0.60, .warn, remaining: false), tile("F", 0.30, 0.42, .calm, remaining: false)]),
-            .init([tile("5", 0.93, 0.62, .critical, remaining: false), tile("7", 0.40, 0.55, .calm, remaining: false)]),
+            pinned(pin("C", 0.74, 0.60, .warn, remaining: false), pin("F", 0.30, 0.42, .calm, remaining: false)),
+            pinned(pin("5", 0.93, 0.62, .critical, remaining: false), pin("7", 0.40, 0.55, .calm, remaining: false)),
         ]
         // The first pair once more, with the system set to increase contrast.
         let images = states.map { StatusGlyph.image(for: $0, appearance: appearance) } + [StatusGlyph.image(for: states[8], appearance: appearance, contrast: true)]
@@ -117,30 +123,36 @@ enum Preview {
         }
     }
 
-    /// The water in two tiles on its way to a new level, a column for each change: the first
+    /// What stands in a pinned limit of the style, by its letter.
+    private static func caption(_ letter: String, _ style: MenuBarView.Style) -> String {
+        let names = ["C": "Claude", "F": "Fable", "X": "Codex", "5": "5H", "7": "7D", "X5": "Codex 5H", "X7": "Codex 7D"]
+        return style == .full ? names[letter] ?? letter : letter
+    }
+
+    /// The water in two pinned limits on its way to a new level, a column for each change: the first
     /// reading, more used, a reset, and the other way of counting. Time runs down the column.
-    private static func water() -> Data? {
+    private static func water(_ style: MenuBarView.Style) -> Data? {
         guard let appearance = NSAppearance(named: .darkAqua) else { return nil }
         func content(_ claude: CGFloat, _ fable: CGFloat, remaining: Bool = true) -> StatusGlyph.Content {
             let pace: CGFloat = remaining ? 0.40 : 0.60
             return .init([
-                .init(caption: "C", text: "", fraction: claude, pace: pace, tone: .calm, remaining: remaining),
-                .init(caption: "F", text: "", fraction: fable, pace: pace, tone: .calm, remaining: remaining),
-            ])
+                .init(caption: caption("C", style), text: "", fraction: claude, pace: pace, tone: .calm, remaining: remaining),
+                .init(caption: caption("F", style), text: "", fraction: fable, pace: pace, tone: .calm, remaining: remaining),
+            ], style: style)
         }
         let columns: [([String: CGFloat], StatusGlyph.Content)] = [
             ([:], content(0.26, 0.70)), (["C": 0.50, "F": 0.70], content(0.26, 0.70)),
             (["C": 0.08, "F": 0.30], content(1, 1)), (["C": 0.26, "F": 0.70], content(0.74, 0.30, remaining: false)),
         ]
-        let moments: [TimeInterval] = [0, 0.07, 0.15, 0.25, 0.4, 0.6, 0.9, 1.2, TileFlow.duration]
-        let cell = NSSize(width: 52, height: 30), scale: CGFloat = 8
+        let moments: [TimeInterval] = [0, 0.07, 0.15, 0.25, 0.4, 0.6, 0.9, 1.2, PinFlow.duration]
+        let cell = NSSize(width: style == .full ? 126 : 52, height: 30), scale: CGFloat = style == .full ? 6 : 8
         let size = NSSize(width: cell.width * CGFloat(columns.count), height: cell.height * CGFloat(moments.count))
         return Bitmap.png(pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), scale: scale, appearance: appearance) {
             Palette.color(0x8e5324).setFill()
             NSRect(origin: .zero, size: size).fill()
             for (column, (levels, content)) in columns.enumerated() {
                 for (row, moment) in moments.enumerated() {
-                    let image = StatusGlyph.image(for: content, appearance: appearance, water: TileFlow(from: levels, to: content)?.water(at: moment))
+                    let image = StatusGlyph.image(for: content, appearance: appearance, water: PinFlow(from: Dictionary(uniqueKeysWithValues: levels.map { (caption($0, style), $1) }), to: content)?.water(at: moment))
                     drawStatus(image, at: NSPoint(x: CGFloat(column) * cell.width + 10, y: size.height - CGFloat(row + 1) * cell.height + 4), appearance: appearance, scale: scale)
                 }
             }

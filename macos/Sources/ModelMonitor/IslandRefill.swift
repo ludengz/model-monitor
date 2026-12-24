@@ -146,8 +146,8 @@ struct IslandShape: Equatable {
 /// word that it has reset.
 ///
 /// Design 6a ("Menu Bar Glyphs" on claude.ai). Its numbers are for a picture at twice the
-/// size; here they are halved. The pill is the one that pinned limits had in the menu bar
-/// before they became tiles. Here there is room for the name, which a tile has not.
+/// size; here they are halved. The pill is that of a pinned limit in the full style
+/// (NamePill), whichever style the menu bar has: here there is room for the name.
 struct IslandRefill {
     let timeline: RefillTimeline
     let shape: IslandShape
@@ -161,23 +161,6 @@ struct IslandRefill {
     private let nameX: CGFloat
     /// Each side of the camera, and the middle of it, where its content is centred.
     private let side: CGFloat
-
-    private static let pillHeight: CGFloat = 18
-    /// A rounded rectangle, not a capsule.
-    private static let pillRadius: CGFloat = 6
-    private static let outlineWidth: CGFloat = 1
-    private static let outlineStrength: CGFloat = 0.5
-    /// What the pill adds to its name, half at each end, and the least it may be.
-    private static let pillPadding: CGFloat = 10
-    private static let minimumPillWidth: CGFloat = 32
-    private static let nameFont = NSFont.systemFont(ofSize: 12, weight: .bold)
-    /// The system font is spaced wider the smaller it is set. The design set the name at
-    /// 24 px for a Retina display, with the spacing of that size, and its 50 pt pill is
-    /// "Claude" as wide as that. This is the difference between the two sizes.
-    private static let nameKern: CGFloat = -0.42
-    /// The baseline of the name above the lower edge of the pill, which puts capitals
-    /// 8.5 pt tall in the middle.
-    private static let nameRise: CGFloat = 5
 
     private static let minimumSide: CGFloat = 62
     private static let sidePadding: CGFloat = 16
@@ -195,18 +178,15 @@ struct IslandRefill {
     init(name: String, timeline: RefillTimeline, shape: IslandShape, word text: String = IslandRefill.word()) {
         self.timeline = timeline
         self.shape = shape
-        func set(in color: NSColor) -> NSAttributedString {
-            NSAttributedString(string: name, attributes: [.font: Self.nameFont, .kern: Self.nameKern, .foregroundColor: color])
-        }
-        white = set(in: .white)
-        black = set(in: .black)
+        white = NamePill.name(name, in: .white)
+        black = NamePill.name(name, in: .black)
         word = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white])
         // The glyphs themselves: the line is taller for a fallback font, and centring the
         // line set Chinese high.
         wordBounds = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(word), .useGlyphPathBounds)
         let nameWidth = white.size().width
-        pillSize = NSSize(width: max(Self.minimumPillWidth, (nameWidth + Self.pillPadding).rounded()), height: Self.pillHeight)
-        nameX = ((pillSize.width - nameWidth) / 2).rounded()
+        pillSize = NSSize(width: NamePill.width(for: nameWidth), height: NamePill.height)
+        nameX = NamePill.nameX(for: nameWidth, in: pillSize.width)
         side = max(Self.minimumSide, (max(pillSize.width, wordBounds.width) + Self.sidePadding).rounded(.up))
         size = NSSize(width: shape.gap + 2 * side, height: shape.height)
     }
@@ -251,13 +231,12 @@ struct IslandRefill {
 
     private func drawPill(_ frame: RefillTimeline.Frame, in context: CGContext) {
         let pill = pillRect
-        let radius = Self.pillRadius
-        let shape = NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius)
+        let shape = NamePill.shape(in: pill)
 
         drawGlow(frame, around: shape, in: context)
-        drawOutline(of: pill)
+        NamePill.drawOutline(of: pill, color: NSColor.white.withAlphaComponent(NamePill.outlineStrength))
         // The name is white, and black where the potion covers it.
-        let baseline = NSRect(x: pill.minX + nameX, y: pill.minY + Self.nameRise, width: 0, height: 0)
+        let baseline = NSRect(x: pill.minX + nameX, y: pill.minY + NamePill.nameRise, width: 0, height: 0)
         white.draw(with: baseline, options: [])
 
         context.saveGState()
@@ -287,15 +266,6 @@ struct IslandRefill {
         for (burst, place) in zip(frame.bursts, places) where burst.strength > 0 {
             drawStar(at: NSPoint(x: pill.minX + place.x, y: pill.maxY + place.y), size: place.size * burst.scale, turn: burst.turn, strength: burst.strength)
         }
-    }
-
-    /// The edge of the pill where it is empty, all of it inside the pill.
-    private func drawOutline(of pill: NSRect) {
-        let inset = Self.outlineWidth / 2
-        let path = NSBezierPath(roundedRect: pill.insetBy(dx: inset, dy: inset), xRadius: Self.pillRadius - inset, yRadius: Self.pillRadius - inset)
-        path.lineWidth = Self.outlineWidth
-        NSColor.white.withAlphaComponent(Self.outlineStrength).setStroke()
-        path.stroke()
     }
 
     private static let amplitude: CGFloat = 1.5
