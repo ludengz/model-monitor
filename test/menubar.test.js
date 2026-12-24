@@ -93,9 +93,9 @@ test("pinned limits show side by side, in the order the menu lists them", () => 
   // Codex was pinned first, but the menu lists Claude first: the menu bar reads left
   // to right as the menu reads top to bottom, whatever the order of the clicks.
   assert.deepEqual(meters(view), [["60", "calm"], ["70", "warn"]]);
-  // Two levels cannot be told apart by themselves, so each is captioned.
-  assert.deepEqual(view.status.meters.map(meter => meter.caption), ["Claude", "Codex"]);
-  // A pill is filled with what is left, and the pace is where an even one would have left
+  // Two levels cannot be told apart by themselves, so each has its letter.
+  assert.deepEqual(view.status.meters.map(meter => meter.caption), ["C", "X"]);
+  // A tile is filled with what is left, and the pace is where an even one would have left
   // the level: 70% of Codex is left, and 80% of its window.
   assert.ok(Math.abs(view.status.meters[0].pace - 0.3) < 0.001);
   assert.ok(Math.abs(view.status.meters[1].pace - 0.8) < 0.001);
@@ -132,7 +132,7 @@ test("one choice decides whether the menu bar and the menu count what is left or
     remaining: false, meter: ["30", 0.3, 0.2, false], row: ["30%", 0.3, 0.2],
     spoken: "Codex 7D 30% used, 10% more than an even pace",
   };
-  // The number Automatic shows and the pill of a pinned limit alike.
+  // The number Automatic shows and the tile of a pinned limit alike.
   assert.deepEqual(read(), left);
   menubar.togglePin(storage, "codex.weekly");
   assert.deepEqual(read(), left);
@@ -145,7 +145,7 @@ test("one choice decides whether the menu bar and the menu count what is left or
 });
 
 test("a pinned limit keeps its state when its reading is out of date", () => {
-  // The pill is drawn as it was and faded, so the host needs both.
+  // The tile is drawn as it was and faded, so the host needs both.
   const { storage } = hostStore();
   menubar.togglePin(storage, "codex.weekly");
   menubar.togglePin(storage, "claude.weekly");
@@ -154,25 +154,38 @@ test("a pinned limit keeps its state when its reading is out of date", () => {
   assert.deepEqual(states(false), [["calm", true], ["warn", true]]);
 });
 
-test("pinned limits are captioned by what tells them apart", () => {
-  const captions = (...ids) => {
+test("a pinned limit has the letter that tells it from the others", () => {
+  const letters = (...ids) => {
     const { storage } = hostStore();
     for (const id of ids) menubar.togglePin(storage, id);
     return menubar.view(WEEKLY, true, storage, NOW).status.meters.map(meter => meter.caption);
   };
   // The limit the menu bar chose by itself is a bare number: the menu marks which.
-  assert.deepEqual(captions(), [""]);
-  // A pinned limit is a pill with its provider's name, alone as beside another.
-  assert.deepEqual(captions("fable.weekly"), ["Fable"]);
-  assert.deepEqual(captions("codex.fiveHour"), ["Codex"]);
-  // Different providers: their names, whatever the periods.
-  assert.deepEqual(captions("claude.weekly", "fable.weekly"), ["Claude", "Fable"]);
-  assert.deepEqual(captions("codex.fiveHour", "claude.weekly"), ["Claude", "Codex"]);
-  assert.deepEqual(captions("codex.weekly", "claude.weekly", "fable.weekly"), ["Claude", "Fable", "Codex"]);
+  assert.deepEqual(letters(), [""]);
+  // Different providers: a letter each, whatever the periods.
+  assert.deepEqual(letters("claude.weekly", "fable.weekly"), ["C", "F"]);
+  assert.deepEqual(letters("codex.fiveHour", "claude.weekly"), ["C", "X"]);
+  assert.deepEqual(letters("codex.weekly", "claude.weekly", "fable.weekly"), ["C", "F", "X"]);
+  // A provider keeps its letter when it is alone: a C is never Codex.
+  assert.deepEqual(letters("claude.weekly"), ["C"]);
+  assert.deepEqual(letters("fable.weekly"), ["F"]);
+  assert.deepEqual(letters("codex.fiveHour"), ["X"]);
   // Two limits of one provider differ in their periods.
-  assert.deepEqual(captions("codex.weekly", "codex.fiveHour"), ["5H", "7D"]);
+  assert.deepEqual(letters("codex.weekly", "codex.fiveHour"), ["5", "7"]);
   // Beside a third of another provider a bare period would seem to belong to that one.
-  assert.deepEqual(captions("codex.weekly", "codex.fiveHour", "claude.weekly"), ["Claude", "Codex 5H", "Codex 7D"]);
+  assert.deepEqual(letters("codex.weekly", "codex.fiveHour", "claude.weekly"), ["C", "X5", "X7"]);
+});
+
+test("the Dynamic Island has room for the name that a tile shortens", () => {
+  const name = (...ids) => {
+    const { storage } = hostStore();
+    for (const id of ids) menubar.togglePin(storage, id);
+    return menubar.view(WEEKLY, true, storage, NOW).sample.name;
+  };
+  assert.equal(name(), "Codex");
+  assert.equal(name("claude.weekly", "codex.weekly"), "Claude");
+  assert.equal(name("codex.weekly", "codex.fiveHour"), "5H");
+  assert.equal(name("codex.weekly"), "Codex");
 });
 
 test("the menu bar holds three pins: a fourth replaces the one pinned longest ago", () => {

@@ -58,7 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let usageMenu = UsageMenu()
     private let notifier: Notifier
     private let island = IslandPanel()
-    private let water = PillWater()
+    private let water = TileWater()
     private var statusItem: NSStatusItem!
     private var engine: UsageEngine?
     private var client: SnapshotClient!
@@ -70,6 +70,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var connected = false
     private var drawn: StatusGlyph.Content?
     private var drawnDark: Bool?
+    private var drawnContrast: Bool?
     private var drawnValue: String?
     private var appearanceGate = RedrawGate()
     private var setupProblem: String?
@@ -170,6 +171,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         self.timer = timer
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(returned), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(returned), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
 
         redraw()
@@ -196,6 +198,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// filled up now and not at the next poll, once the lock screen is out of the way.
     @objc private func returned() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.poll() }
+    }
+
+    /// Increase Contrast was switched on or off, or an option that changes nothing here.
+    @objc private func displayOptionsChanged() {
+        redraw()
     }
 
     /// Fills up a limit on the Dynamic Island that has reset. While nobody could see it
@@ -253,6 +260,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Everything below writes to the button or the menu only when it differs from
         // what is there: a redraw with nothing new must leave the menu bar alone.
         let dark = Palette.isDark(button.effectiveAppearance)
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         guard let view = currentView() else {
             if drawn != nil || drawnDark == nil {
                 water.stop()
@@ -265,13 +273,14 @@ final class AppController: NSObject, NSApplicationDelegate {
             return
         }
         let content = StatusGlyph.Content(view.status)
-        if content != drawn || dark != drawnDark {
+        if content != drawn || dark != drawnDark || contrast != drawnContrast {
             drawn = content
             drawnDark = dark
-            // The water in a pill runs to a new level; anything else is there at once.
+            drawnContrast = contrast
+            // The water in a tile runs to a new level; anything else is there at once.
             water.show(content) { [weak button] water in
                 guard let button else { return }
-                button.image = StatusGlyph.image(for: content, appearance: button.effectiveAppearance, water: water)
+                button.image = StatusGlyph.image(for: content, appearance: button.effectiveAppearance, contrast: contrast, water: water)
             }
         }
         let problem = setupProblem ?? supervisor?.problem

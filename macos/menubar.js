@@ -9,6 +9,10 @@
   const PERIOD_NAME = { "5H": "5-hour", "7D": "weekly" };
   // The status item has room for three limits side by side.
   const MAX_PINNED = 3;
+  // A provider goes by its initial, and Codex by its last letter, because C is Claude's.
+  // That holds whether or not Claude is shown beside it: a letter that changed with the
+  // company it is in would be Claude's on some days and Codex's on others.
+  const LETTER = { Claude: "C", Fable: "F", Codex: "X" };
   // Percent left from which a refill is drawn as a full pill.
   const NEARLY_FULL = 95;
   // Until the other is chosen everything here counts what is left, as the battery in the
@@ -38,8 +42,8 @@
       : { fraction: used, pace: even };
   }
 
-  // How far a limit is from an even pace, in the terms of the number before it. A pill
-  // says no more than that it is ahead of it.
+  // How far a limit is from an even pace, in the terms of the number before it. A tile
+  // shows the same distance as a part of its water, to the nearest eighteenth.
   function offPace(m, prefs) {
     if (m.projected === null) return "";
     const over = m.value - m.elapsed * 100;
@@ -86,19 +90,25 @@
     return { list, pinned, shown };
   }
 
-  // The name in the pill of a pinned limit: its provider, or whatever tells it from the
-  // others shown.
-  function pillName(m, shown) {
+  // What tells a pinned limit from the others shown: its provider, its period, or both.
+  function toldBy(m, shown) {
     const siblings = shown.filter(other => other.m.provider === m.provider).length;
-    if (siblings <= 1) return m.provider;
     // Alone, two limits of one provider need only their periods. Beside another
     // provider's, "Claude 5H 7D" would give Codex's periods to Claude.
-    return siblings === shown.length ? m.period : m.name;
+    return { provider: siblings < shown.length || siblings === 1, period: siblings > 1 };
   }
-  // The name of a limit on the Dynamic Island: the one its pill has. A limit without a
-  // pill goes by its provider.
+  // The letter in the tile of a pinned limit, which has room for one: its provider's, or
+  // the digit of its period. A limit told by both has the two of them ("X5").
+  function tileLetter(m, shown) {
+    const by = toldBy(m, shown);
+    return `${by.provider ? LETTER[m.provider] || m.provider.charAt(0) : ""}${by.period ? m.period.charAt(0) : ""}`;
+  }
+  // The name of a limit on the Dynamic Island, where there is room for all of it. A limit
+  // that is not pinned goes by its provider.
   function islandName(m, { pinned, shown }) {
-    return pinned.includes(m.id) ? pillName(m, shown) : m.provider;
+    if (!pinned.includes(m.id)) return m.provider;
+    const by = toldBy(m, shown);
+    return by.period ? (by.provider ? m.name : m.period) : m.provider;
   }
 
   // Everything the host draws. Reading it changes nothing.
@@ -112,7 +122,7 @@
     const shownIds = shown.map(({ m }) => m.id);
     // The limit the menu bar chose by itself is a bare number, and the menu marks which
     // one it is.
-    const caption = m => (pinned.length ? pillName(m, shown) : "");
+    const caption = m => (pinned.length ? tileLetter(m, shown) : "");
     const first = shown[0]?.m;
     const groups = rows
       .map(row => ({
@@ -157,7 +167,7 @@
     // bring back a reset of long ago.
     const m = model.takeRefill(rows, storage, now);
     if (!m || !prefs.island) return null;
-    // It fills to what the limit has left, as its pill in the menu bar does. One that is
+    // It fills to what the limit has left, as its tile in the menu bar does. One that is
     // as good as full is filled to the end: the reading that shows a reset often holds
     // the first percent of the new window.
     const left = 100 - m.value;
