@@ -38,11 +38,12 @@ On a Mac the same limits live in the menu bar, as one item no wider than an icon
 - **Settings in the same menu.** Notify at Limits and Launch at Login.
 - **Alerts** follow the same rules as on Windows. They are silent, and the permission prompt appears only when the first one is due.
 
-## Codex credits
+## Claude and Codex credits
 
-A ChatGPT plan can hold credits, which Codex spends once a limit is reached. The balance is one line under the limits, in the macOS menu and in the Windows panel: `Codex credits: 66,279 left`. It is read with the limits, every 30 seconds, and the line goes when no credits are left.
+A plan can hold credits, which are spent once a limit is reached. Each balance is one line under the limits, in the macOS menu and in the Windows panel, and the line goes when no credits are left.
 
-Credits expire, but Codex reports only the balance, not when, so Model Monitor shows no expiry date.
+- **Claude:** `Claude credits: $25.00 left, next expiry Dec 27, 2027`. These are the usage credits you buy on claude.ai, read every five minutes. Credits bought at different times expire at different times, and the date is the first of them. The monthly API credits that come with a Max or Ultra plan are something else, live in the Claude Console, and are not shown.
+- **Codex:** `Codex credits: 66,279 left`, read every 30 seconds. Codex reports only the balance, not when it expires, so there is no date.
 
 ## Install
 

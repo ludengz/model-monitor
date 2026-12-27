@@ -36,7 +36,9 @@
   // own way, and an API balance is something else again, so they are never pooled and
   // never just "credits": each kind is named for whose they are. An entry here gives
   // the balance in that provider's snapshot a line in the menus (see notes).
-  const CREDITS = { codex: "Codex credits" };
+  // Claude's are money, bought to go on past a limit; Codex's are a number of credits.
+  const CREDITS = { claude: "Claude credits", codex: "Codex credits" };
+  const MONEY = new Set(["claude"]);
 
   // Countdowns round up, so "1m" lasts until the moment itself; ages round down.
   function duration(ms, round = Math.ceil) {
@@ -81,9 +83,7 @@
       const data = snapshot?.[p.key];
       const fetchedAt = Date.parse(data?.fetchedAt || "");
       const stale = !connected || !Number.isFinite(fetchedAt) || now - fetchedAt > p.staleAfter || data?.status !== "ok";
-      // credits is the balance the provider reports, for those whose credits have a name.
-      const credits = CREDITS[p.key] && Number.isFinite(data?.credits?.balance) ? data.credits.balance : null;
-      const row = { ...p, stale, waiting: !data, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null, fiveHour: metric(data?.fiveHour, now, "fiveHour"), weekly: metric(data?.weekly, now, "weekly"), credits };
+      const row = { ...p, stale, waiting: !data, fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null, fiveHour: metric(data?.fiveHour, now, "fiveHour"), weekly: metric(data?.weekly, now, "weekly"), credits: creditsLeft(p.key, data?.credits, now) };
       // Fable is a weekly-only sub-window of Claude and appears once the bridge has
       // reported it. Its own fetchedAt ages separately because the bridge keeps the
       // last good value when only the Fable request fails.
@@ -96,12 +96,24 @@
   function count(value) {
     return Math.round(value).toLocaleString("en-US");
   }
+  // What is left of a provider's credits, in words, or "" when there is nothing to say:
+  // none, less than the smallest amount shown, or money without a currency. Claude says
+  // when the first of the balance expires; Codex does not say when any of it does.
+  function creditsLeft(key, credits, now) {
+    const balance = credits?.balance;
+    if (!CREDITS[key] || !Number.isFinite(balance)) return "";
+    if (!MONEY.has(key)) return Math.round(balance) > 0 ? `${count(balance)} left` : "";
+    if (balance < 0.005 || !/^[A-Z]{3}$/.test(credits.currency)) return "";
+    const left = `${balance.toLocaleString("en-US", { style: "currency", currency: credits.currency })} left`;
+    const expiresAt = credits.expiresAt * 1000;
+    if (!(expiresAt > now)) return left;
+    return `${left}, next expiry ${new Date(expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+  }
   // What the menus say in a line of their own under the limits: the credits a provider
-  // holds, which it spends once a limit is reached. A balance is all a provider
-  // reports. It does not say when credits expire, so nothing here is paced, forecast
-  // or pinned, and nothing alerts: the line is the last balance read.
+  // holds, which it spends once a limit is reached. Nothing here is paced, forecast or
+  // pinned, and nothing alerts: the line is the last balance read.
   function notes(rowList) {
-    return rowList.filter(row => Math.round(row.credits) > 0).map(row => `${CREDITS[row.key]}: ${count(row.credits)} left`);
+    return rowList.filter(row => row.credits).map(row => `${CREDITS[row.key]}: ${row.credits}`);
   }
   function hasReading(row) {
     return KINDS.some(kind => row[kind] && row[kind].value !== null);
