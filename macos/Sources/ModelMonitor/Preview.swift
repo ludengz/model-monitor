@@ -90,9 +90,9 @@ enum Preview {
             number("91", 0.91, 0.6, .critical),
             number("100", 1, 0.9, .critical),
             number("30", 0.30, 0.2, .calm, stale: true),
-            // Pinned limits: one ahead of its pace and one within it, both within it (a
-            // template), both on it, one nearly used up, three, out of date, and one alone
-            // that is too young for a pace.
+            // Pinned limits: one ahead of its pace and one within it, both within it, both on
+            // it (the pace shows in none of them), one nearly used up, three, out of date, and
+            // one alone that is too young for a pace.
             pinned(pin("C", 0.26, 0.40, .warn), pin("F", 0.70, 0.58, .calm)),
             pinned(pin("C", 0.59, 0.40, .calm), pin("F", 0.70, 0.58, .calm)),
             pinned(pin("C", 0.41, 0.40, .calm), pin("F", 0.57, 0.58, .calm)),

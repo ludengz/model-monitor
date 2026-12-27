@@ -7,11 +7,6 @@ enum Palette {
     static let blue = dynamic(light: 0x0a7fe0, dark: 0x36a7ff)
     static let amber = dynamic(light: 0xc27c0e, dark: 0xf5bd65)
     static let red = dynamic(light: 0xd63b2f, dark: 0xff6b5e)
-    /// The water of a pinned limit that is ahead of its pace, and the letter printed on it.
-    /// It is a block of colour as solid as the system's own, and needs a stronger amber than
-    /// a thin bar does.
-    static let pinAmber = dynamic(light: 0xc27c0e, dark: 0xff9f0a)
-    static let pinAmberText = dynamic(light: 0xffffff, dark: 0x1d1d1f)
     /// The ground of a pinned limit that is nearly used up, under a white letter.
     static let pinRed = dynamic(light: 0xd63b2f, dark: 0xd92d20)
 
@@ -44,9 +39,11 @@ enum Palette {
 /// to three, have no number: each is a solid shape filled like a vessel with what is left
 /// (or used, when that is chosen), side by side in the order the menu lists them. In the
 /// compact style it is a small tile with a letter in it that fills from below, in the full
-/// style a pill with the name that fills from the left. While usage is within its pace the
-/// image is a template, tinted by the menu bar like every system item; colour appears only
-/// for a limit that is ahead of its pace (amber) or nearly used up (red).
+/// style a pill with the name that fills from the left. The image is a template, tinted by
+/// the menu bar like every system item, until a limit carries a colour: red when it is
+/// nearly used up, and the thin bar under a number is amber when it is ahead of its pace. A
+/// pinned limit is not: a block of amber stood in the menu bar for days, over something
+/// there is little to be done about, and the menu says it one click away.
 enum StatusGlyph {
     /// The number over its bar, and the brand mark: as tall as an ordinary icon.
     static let height: CGFloat = 18
@@ -68,8 +65,6 @@ enum StatusGlyph {
         /// Where the pace mark stands under a number. A pinned limit has no mark, so it has
         /// no place for one: a pace that moves unseen is no new picture.
         let pace: CGFloat?
-        /// Of a pinned limit: used faster than an even pace, by as much as it says in colour.
-        let isAhead: Bool
         /// Of a pinned limit, only whether it is nearly used up.
         let tone: MenuBarView.Tone
         /// Out of date: the picture is faded.
@@ -96,19 +91,12 @@ enum StatusGlyph {
                 self.text = text
                 self.tone = tone
                 self.pace = pace.map { ($0 * StatusGlyph.paceSteps).rounded() / StatusGlyph.paceSteps }
-                isAhead = false
             } else {
                 self.text = ""
                 self.tone = tone == .critical ? .critical : .calm
                 self.pace = nil
-                // Compared as they are read: two levels a hair apart can round to different
-                // points, and two that are not can round to one.
-                isAhead = tone != .critical && pace.map { (remaining ? $0 - fraction : fraction - $0) >= StatusGlyph.paceTolerance } ?? false
             }
         }
-
-        /// Whether a pinned limit has a colour of its own.
-        fileprivate var isColoured: Bool { tone == .critical || isAhead }
     }
 
     /// The picture: its meters from left to right. None is the brand mark.
@@ -163,9 +151,6 @@ enum StatusGlyph {
     /// The least that is drawn of a level above nothing. Less of it would be lost in the
     /// round corners.
     private static let minimumWater: CGFloat = 2
-    /// How far ahead of an even pace a limit may be, as a share of the window, before it
-    /// turns amber. A week makes up for this much in seven hours.
-    private static let paceTolerance: CGFloat = 0.04
 
     // Full: pills with their names (NamePill), clear inside an outline where they are empty.
     // Two levels are compared by eye, so every pill is as wide as the longest name needs.
@@ -229,7 +214,7 @@ enum StatusGlyph {
     }
 
     private static func pinned(_ content: Content, appearance: NSAppearance, contrast: Bool, water: [PinFlow.Water?]?) -> NSImage {
-        let coloured = content.meters.contains(where: \.isColoured)
+        let coloured = content.meters.contains { $0.tone == .critical }
         let ink = Palette.color(coloured && Palette.isDark(appearance) ? 0xffffff : 0x000000)
         let look = Look(ink: ink, contrast: contrast, appearance: appearance)
         let pins: [Pin], gap: CGFloat
@@ -398,7 +383,7 @@ enum StatusGlyph {
             } else {
                 ground = look.ink.withAlphaComponent(look.contrast ? StatusGlyph.strongGround : StatusGlyph.groundStrength)
                 rim = look.ink.withAlphaComponent(look.contrast ? StatusGlyph.strongRim : StatusGlyph.rimStrength)
-                water = Self.water(meter, look, letter)
+                water = Paint(fill: look.ink)
                 empty = Paint(text: text)
             }
         }
@@ -419,7 +404,7 @@ enum StatusGlyph {
                 water = meter.remaining ? left : used
                 empty = meter.remaining ? used : clear
             } else {
-                water = Self.water(meter, look, name)
+                water = Paint(fill: look.ink)
                 empty = clear
             }
         }
@@ -430,10 +415,6 @@ enum StatusGlyph {
         private static func critical(_ look: Look, _ text: (NSColor) -> NSAttributedString) -> (used: Paint, left: Paint) {
             let red = look.resolve(Palette.pinRed), white = Palette.color(0xffffff)
             return (Paint(fill: red, text: text(white)), Paint(fill: white, text: text(red)))
-        }
-
-        private static func water(_ meter: Meter, _ look: Look, _ text: (NSColor) -> NSAttributedString) -> Paint {
-            meter.isAhead ? Paint(fill: look.resolve(Palette.pinAmber), text: text(look.resolve(Palette.pinAmberText))) : Paint(fill: look.ink)
         }
 
         /// water: where the level is while it moves. nil: at rest.
