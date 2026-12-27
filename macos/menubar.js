@@ -42,8 +42,8 @@
       : { fraction: used, pace: even };
   }
 
-  // How far a limit is from an even pace, in the terms of the number before it. A tile
-  // says only whether it is ahead of it, in colour.
+  // How far a limit is from an even pace, in the terms of the number before it. The
+  // picture of a pinned limit does not say it.
   function offPace(m, prefs) {
     if (m.projected === null) return "";
     const over = m.value - m.elapsed * 100;
