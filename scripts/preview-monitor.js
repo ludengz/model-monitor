@@ -3,7 +3,7 @@
 // Serves the monitor pages on a preview port, leaving the installed bridge alone.
 //   node scripts/preview-monitor.js          the running bridge's own snapshot
 //   node scripts/preview-monitor.js busy     synthetic usage, for working on the pages
-//   node scripts/preview-monitor.js credits  a Codex credit balance under the limits
+//   node scripts/preview-monitor.js credits  Claude and Codex credit balances under the limits
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -61,7 +61,11 @@ const SCENARIOS = {
   }),
   // Codex at its limit and drawing on its credits.
   credits: (now) => ({
-    claude: provider(now, { fiveHour: usageWindow(now, 8, 0.3, 5 * HOUR), weekly: usageWindow(now, 41, 0.55, 7 * DAY) }),
+    claude: provider(now, {
+      fiveHour: usageWindow(now, 8, 0.3, 5 * HOUR),
+      weekly: usageWindow(now, 41, 0.55, 7 * DAY),
+      credits: { balance: 25, currency: "USD", expiresAt: Math.round(now / 1000) + 365 * DAY },
+    }),
     codex: provider(now, {
       fiveHour: usageWindow(now, 100, 0.6, 5 * HOUR),
       weekly: usageWindow(now, 68, 0.3, 7 * DAY),

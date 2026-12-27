@@ -22,6 +22,7 @@ const {
   fableRetryDue,
   nextFableRetryDelayMs,
   normalizeAntigravityUsage,
+  normalizeClaudeCredits,
   normalizeClaudeFableUsage,
   normalizeClaudeHeaders,
   normalizeKimiUsage,
@@ -221,6 +222,169 @@ test("serves the credit balance as a plain number only", async () => {
     assert.doesNotMatch(text, /must-not-leak/);
     assert.deepEqual(JSON.parse(text).codex.credits, { balance: 66279.14 });
     assert.equal("credits" in JSON.parse(text).kimi, false);
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const CREDITS_ORGANIZATION = "11111111-2222-4333-8444-555555555555";
+const CREDITS_URL = `https://api.anthropic.com/api/oauth/organizations/${CREDITS_ORGANIZATION}/prepaid/credits`;
+
+// The shape of a real response; the ids and names stand for what must stay private.
+function claudeCreditsBody(minor = 2550, nextExpiresAt = "2027-12-27T00:00:00Z") {
+  return {
+    amount: minor,
+    currency: "USD",
+    balance: { money: null, credits: { amount_minor: minor, exponent: 2 } },
+    balance_credits: Math.floor(minor / 100),
+    auto_reload_settings: null,
+    tranches: minor
+      ? [{ id: "tranche-must-not-leak", name: "Purchase", remaining_amount_minor_units: minor, currency: "USD", expires_at: nextExpiresAt }]
+      : [],
+    promo_tranches: [],
+    next_expires_at: nextExpiresAt,
+  };
+}
+
+// Answers the usage probe with an organization, and that organization's credits.
+function claudeCreditsFetch(creditsResponse, requests = [], organization = CREDITS_ORGANIZATION) {
+  return async (url, init) => {
+    requests.push({ url, init });
+    if (url === "https://api.anthropic.com/api/oauth/usage") return { ok: false, status: 429 };
+    if (url === "https://api.anthropic.com/v1/messages") {
+      return {
+        ok: true,
+        headers: new Headers({
+          "anthropic-ratelimit-unified-7d-utilization": "0.4",
+          ...(organization ? { "anthropic-organization-id": organization } : {}),
+        }),
+      };
+    }
+    if (creditsResponse instanceof Error) throw creditsResponse;
+    return creditsResponse;
+  };
+}
+
+async function refreshClaudeWithCredits(creditsResponse, previousClaude = null) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-credits-test-"));
+  try {
+    const previous = previousClaude
+      ? successSnapshot(rateLimitResult(), new Date(Date.now() - 5 * 60_000), previousClaude)
+      : null;
+    const logPath = path.join(dir, "bridge.log");
+    const snapshot = await refreshSnapshot(
+      { readRateLimits: async () => rateLimitResult() },
+      {
+        credentialsPath: writeClaudeCredentials(dir),
+        outputPath: path.join(dir, "usage.json"),
+        logPath,
+        pollMs: 30_000,
+        claudePollMs: 5 * 60_000,
+        fetchImpl: claudeCreditsFetch(creditsResponse),
+      },
+      previous,
+      true,
+    );
+    return { snapshot, log: fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "" };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const creditsAnswer = (body) => ({ ok: true, text: async () => JSON.stringify(body) });
+
+test("reads the Claude credit balance and its next expiry", () => {
+  assert.deepEqual(normalizeClaudeCredits(claudeCreditsBody()), {
+    balance: 25.5,
+    currency: "USD",
+    expiresAt: Date.parse("2027-12-27T00:00:00Z") / 1000,
+  });
+  // An account that never bought any answers with a zero and no date.
+  assert.deepEqual(normalizeClaudeCredits(claudeCreditsBody(0, null)), { balance: 0, currency: "USD" });
+});
+
+test("does not guess at a Claude credit balance it cannot read", () => {
+  const withCreditsAmount = (credits) => ({ ...claudeCreditsBody(), balance: { money: null, credits } });
+  for (const body of [
+    null,
+    {},
+    withCreditsAmount(null),
+    withCreditsAmount({ amount_minor: "2550", exponent: 2 }),
+    withCreditsAmount({ amount_minor: -1, exponent: 2 }),
+    withCreditsAmount({ amount_minor: 2550 }),
+    withCreditsAmount({ amount_minor: 2550, exponent: 40 }),
+    { ...claudeCreditsBody(), currency: "dollars" },
+  ]) {
+    assert.throws(() => normalizeClaudeCredits(body), /no readable balance/);
+  }
+});
+
+test("asks for the credits of the organization that answered the usage probe", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-credits-request-test-"));
+  try {
+    const requests = [];
+    const usage = await fetchClaudeRateLimits({
+      credentialsPath: writeClaudeCredentials(dir),
+      fetchImpl: claudeCreditsFetch(creditsAnswer(claudeCreditsBody()), requests),
+      includeFable: false,
+    });
+    assert.equal(usage.credits.balance, 25.5);
+    const request = requests.find(({ url }) => url === CREDITS_URL);
+    assert.equal(request.init.method, "GET");
+    assert.equal(request.init.headers.Authorization, "Bearer test-token");
+
+    // Without a plain organization id there is no address to ask.
+    for (const organization of [null, "../../v1/messages"]) {
+      const others = [];
+      const plain = await fetchClaudeRateLimits({
+        credentialsPath: writeClaudeCredentials(dir),
+        fetchImpl: claudeCreditsFetch(creditsAnswer(claudeCreditsBody()), others, organization),
+        includeFable: false,
+      });
+      assert.equal("credits" in plain, false);
+      assert.deepEqual(others.map(({ url }) => url), ["https://api.anthropic.com/v1/messages"]);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed credits request keeps Claude healthy and the last balance for a day", async () => {
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 3600_000).toISOString();
+  const previous = (hours) => ({ weekly: { usedPercent: 20 }, credits: { balance: 25.5, currency: "USD", fetchedAt: hoursAgo(hours) } });
+
+  const recent = await refreshClaudeWithCredits({ ok: false, status: 403 }, previous(2));
+  assert.equal(recent.snapshot.claude.status, "ok");
+  assert.equal(recent.snapshot.claude.weekly.usedPercent, 40);
+  assert.equal(recent.snapshot.claude.credits.balance, 25.5);
+  assert.equal(Object.getOwnPropertySymbols(recent.snapshot.claude).length, 0);
+  assert.match(recent.log, /claude_credits_unavailable/);
+  assert.doesNotMatch(recent.log, /test-token|11111111-2222/);
+
+  // An old balance is worse than none: nothing on the line would say how old it is.
+  const old = await refreshClaudeWithCredits(new TypeError("fetch failed"), previous(25));
+  assert.equal(old.snapshot.claude.status, "ok");
+  assert.equal("credits" in old.snapshot.claude, false);
+
+  const spent = await refreshClaudeWithCredits(creditsAnswer(claudeCreditsBody(0, null)), previous(2));
+  assert.equal(spent.snapshot.claude.credits.balance, 0);
+});
+
+test("serves the Claude credit balance, currency and expiry and nothing else", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-credits-server-test-"));
+  const outputPath = path.join(dir, "usage.json");
+  const claude = (credits) => ({ status: "ok", fetchedAt: new Date().toISOString(), weekly: { usedPercent: 3, resetsAt: 20 }, credits });
+  const publish = (credits) => writeJsonAtomic(outputPath, { schemaVersion: 1, status: "ok", claude: claude(credits) });
+  publish({ balance: 25.5, currency: "USD", expiresAt: 1829865600, fetchedAt: new Date().toISOString(), organization: "must-not-leak" });
+
+  const server = await startSnapshotServer({ outputPath, port: 0 });
+  const read = async () => (await fetch(`http://127.0.0.1:${server.address().port}/usage.json`)).json();
+  try {
+    assert.deepEqual((await read()).claude.credits, { balance: 25.5, currency: "USD", expiresAt: 1829865600 });
+    publish({ balance: 25.5, currency: "must-not-leak", expiresAt: "soon" });
+    assert.deepEqual((await read()).claude.credits, { balance: 25.5 });
   } finally {
     await new Promise((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),

@@ -37,6 +37,12 @@ const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
 // model-scoped weekly windows (for example Fable) that the unified headers omit.
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const MAX_CLAUDE_USAGE_RESPONSE_CHARS = 256 * 1024;
+// Read-only endpoint from which Claude Code reads the usage credits bought for a plan.
+// The usage probe's own response names the organization to ask about.
+const CLAUDE_ORGANIZATIONS_URL = "https://api.anthropic.com/api/oauth/organizations";
+const ORGANIZATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// How long the last balance stands in for one that cannot be read.
+const CLAUDE_CREDITS_KEPT_MS = 24 * 60 * 60_000;
 // A failed Fable request is retried on its own, starting at the base poll interval
 // and doubling up to this cap, instead of waiting for the next five-minute Claude probe.
 const FABLE_RETRY_MAX_MS = 2 * 60_000;
@@ -53,6 +59,8 @@ const PRESERVED_PROVIDER = Symbol("preservedProvider");
 // Marks a Claude result whose optional Fable request failed, as opposed to a
 // successful response that simply has no Fable window.
 const FABLE_UNAVAILABLE = Symbol("fableUnavailable");
+// The same for the optional request for Claude's usage credits.
+const CREDITS_UNAVAILABLE = Symbol("creditsUnavailable");
 const SKIPPED_PROVIDER = Symbol("skippedProvider");
 const PROVIDER_KEYS = Object.freeze(["claude", "codex", "kimi", "antigravity"]);
 const KIMI_USAGE_URL = "https://api.kimi.com/coding/v1/usages";
@@ -163,24 +171,61 @@ function normalizeClaudeFableUsage(body) {
   };
 }
 
+// Shape of the response (2026-12), here with a balance of $25.50:
+//   { amount: 2550, currency: "USD",
+//     balance: { money: null, credits: { amount_minor: 2550, exponent: 2 } },
+//     tranches: [...], promo_tranches: [...], next_expires_at: "2027-12-27T00:00:00Z" }
+// next_expires_at is when the first part of the balance expires. An account without
+// credits answers with 0 and null.
+function normalizeClaudeCredits(body) {
+  const { amount_minor: minor, exponent } = body?.balance?.credits ?? {};
+  const currency = body?.currency;
+  if (
+    !Number.isInteger(minor) || minor < 0 ||
+    !Number.isInteger(exponent) || exponent < 0 || exponent > 6 ||
+    !isCurrencyCode(currency)
+  ) {
+    throw new Error("Claude credits response has no readable balance");
+  }
+  const expiresAtMs = Date.parse(body.next_expires_at);
+  return {
+    balance: minor / 10 ** exponent,
+    currency,
+    ...(Number.isFinite(expiresAtMs) ? { expiresAt: Math.floor(expiresAtMs / 1000) } : {}),
+  };
+}
+
+function isCurrencyCode(value) {
+  return typeof value === "string" && /^[A-Z]{3}$/.test(value);
+}
+
 async function fetchClaudeFableUsage(accessToken, fetchImpl, requestTimeoutMs) {
-  const response = await fetchImpl(CLAUDE_USAGE_URL, {
+  return normalizeClaudeFableUsage(await getClaudeJson(CLAUDE_USAGE_URL, "usage", accessToken, fetchImpl, requestTimeoutMs));
+}
+
+async function fetchClaudeCredits(organizationId, accessToken, fetchImpl, requestTimeoutMs) {
+  const url = `${CLAUDE_ORGANIZATIONS_URL}/${organizationId}/prepaid/credits`;
+  return normalizeClaudeCredits(await getClaudeJson(url, "credits", accessToken, fetchImpl, requestTimeoutMs));
+}
+
+async function getClaudeJson(url, name, accessToken, fetchImpl, requestTimeoutMs) {
+  const response = await fetchImpl(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(requestTimeoutMs),
   });
   if (!response?.ok) {
     const status = Number(response?.status) || 0;
-    const error = new Error(`Claude usage request failed (HTTP ${status || "unknown"})`);
+    const error = new Error(`Claude ${name} request failed (HTTP ${status || "unknown"})`);
     error.code = claudeHttpErrorCode(status);
     error.httpStatus = status || null;
     throw error;
   }
   const text = await response.text();
   if (text.length > MAX_CLAUDE_USAGE_RESPONSE_CHARS) {
-    throw new Error("Claude usage response exceeded the size limit");
+    throw new Error(`Claude ${name} response exceeded the size limit`);
   }
-  return normalizeClaudeFableUsage(JSON.parse(text));
+  return JSON.parse(text);
 }
 
 function sanitizePublicSnapshot(snapshot) {
@@ -207,10 +252,16 @@ function sanitizePublicSnapshot(snapshot) {
     }
     return Object.keys(result).length ? result : undefined;
   };
-  // A provider's credits are a balance and nothing else: a number of credits left.
+  // A provider's credits are a balance, and where the provider says so, the currency it
+  // is in and when the first of it expires.
   const copyPublicCredits = (value) => {
-    const balance = value?.balance;
-    return Number.isFinite(balance) && balance >= 0 && balance <= MAX_CREDIT_AMOUNT ? { balance } : undefined;
+    const { balance, currency, expiresAt } = value ?? {};
+    if (!Number.isFinite(balance) || balance < 0 || balance > MAX_CREDIT_AMOUNT) return undefined;
+    return {
+      balance,
+      ...(isCurrencyCode(currency) ? { currency } : {}),
+      ...(Number.isFinite(expiresAt) && expiresAt > 0 ? { expiresAt } : {}),
+    };
   };
   const copyProvider = (value) => {
     if (!value || typeof value !== "object") return undefined;
@@ -360,9 +411,33 @@ async function fetchClaudeRateLimits({
     throw error;
   }
   const usage = normalizeClaudeHeaders(response.headers);
-  const fable = await fablePromise;
-  if (fable === FABLE_UNAVAILABLE) return { ...usage, [FABLE_UNAVAILABLE]: true };
-  return fable ? { ...usage, fable } : usage;
+  // As optional as the Fable window. It waits for the probe, which names the organization.
+  const organizationId = response.headers.get("anthropic-organization-id") ?? "";
+  const creditsPromise = !ORGANIZATION_ID.test(organizationId)
+    ? Promise.resolve(null)
+    : fetchClaudeCredits(organizationId, accessToken, fetchImpl, requestTimeoutMs).then(
+        (credits) => ({ ...credits, fetchedAt: new Date().toISOString() }),
+        (error) => {
+          logBridgeError({ logPath }, "claude_credits_unavailable", error, { provider: "claude" });
+          return CREDITS_UNAVAILABLE;
+        },
+      );
+  const [fable, credits] = await Promise.all([fablePromise, creditsPromise]);
+  return {
+    ...usage,
+    ...(fable === FABLE_UNAVAILABLE ? { [FABLE_UNAVAILABLE]: true } : fable ? { fable } : {}),
+    ...(credits === CREDITS_UNAVAILABLE ? { [CREDITS_UNAVAILABLE]: true } : credits ? { credits } : {}),
+  };
+}
+
+// A failed credits request keeps the last balance, but only for a day: the line that
+// shows it does not say how old it is.
+function retainClaudeCredits(usage, previousClaude, now = new Date()) {
+  if (!usage?.[CREDITS_UNAVAILABLE]) return usage;
+  const { [CREDITS_UNAVAILABLE]: _unavailable, ...rest } = usage;
+  const credits = previousClaude?.credits;
+  const kept = now.getTime() - Date.parse(credits?.fetchedAt) < CLAUDE_CREDITS_KEPT_MS;
+  return kept ? { ...rest, credits } : rest;
 }
 
 function nextFableRetryDelayMs(previousDelayMs, baseMs = DEFAULT_POLL_MS) {
@@ -1706,7 +1781,11 @@ async function refreshProviders(
         ).then((claude) => ({ [PRESERVED_PROVIDER]: adoptSharedFable(claude, sharedUsage) }))
       : fetchClaudeRateLimits({ ...options, includeFable: ownFableRequest }).then((usage) =>
           adoptSharedFable(
-            retainClaudeFable(usage, previous?.claude, options.pollMs ?? DEFAULT_POLL_MS),
+            retainClaudeFable(
+              retainClaudeCredits(usage, previous?.claude),
+              previous?.claude,
+              options.pollMs ?? DEFAULT_POLL_MS,
+            ),
             sharedUsage,
           ),
         ),
@@ -2150,6 +2229,7 @@ module.exports = {
   normalizeAntigravityUsage,
   normalizeClaudeHeaders,
   normalizeClaudeFableUsage,
+  normalizeClaudeCredits,
   pickFableLimit,
   adoptSharedFable,
   readSharedClaudeUsage,

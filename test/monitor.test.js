@@ -513,9 +513,35 @@ test("without credits there is no line", () => {
     assert.deepEqual(model.notes(rows(withCredits(credits), DEC_13)), []);
   }
   assert.deepEqual(model.notes(rows(null, DEC_13)), []);
-  // Only a provider whose credits have a name here: another's are another kind.
-  const claude = { ...withCredits({ balance: 500 }).codex };
-  assert.deepEqual(model.notes(rows({ claude }, DEC_13)), []);
+});
+
+// Claude credits: money, with the date the first of it expires.
+function withClaudeCredits(credits) {
+  return { claude: { ...withCredits().codex, credits }, ...withCredits({ balance: 66279.14 }) };
+}
+const DEC_27_2027 = new Date(2027, 11, 27).getTime() / 1000;
+
+test("Claude credits are a line of their own, in money and with the next expiry", () => {
+  const list = rows(withClaudeCredits({ balance: 1250.5, currency: "USD", expiresAt: DEC_27_2027 }), DEC_13);
+  assert.deepEqual(model.notes(list), [
+    "Claude credits: $1,250.50 left, next expiry Dec 27, 2027",
+    "Codex credits: 66,279 left",
+  ]);
+  assert.deepEqual(model.metrics(list).map(m => m.id), ["claude.weekly", "codex.weekly"]);
+  assert.deepEqual(model.alertsDue(list, {}, DEC_13), []);
+});
+
+test("Claude credits show to the cent, and not at all when there are none", () => {
+  const line = credits => model.notes(rows(withClaudeCredits(credits), DEC_13)).filter(note => note.startsWith("Claude"));
+  assert.deepEqual(line({ balance: 0.4, currency: "USD" }), ["Claude credits: $0.40 left"]);
+  for (const credits of [undefined, null, {}, { balance: 0, currency: "USD" }, { balance: 0.004, currency: "USD" }, { balance: "25", currency: "USD" }]) {
+    assert.deepEqual(line(credits), []);
+  }
+  // Without a currency the number says nothing: it is not shown as if it were a count.
+  assert.deepEqual(line({ balance: 25 }), []);
+  assert.deepEqual(line({ balance: 25, currency: "dollars" }), []);
+  // A date that has passed is not the next one.
+  assert.deepEqual(line({ balance: 25, currency: "USD", expiresAt: DEC_13 / 1000 - 60 }), ["Claude credits: $25.00 left"]);
 });
 
 test("the last credit balance read stays while Codex is out of date", () => {
