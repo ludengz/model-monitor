@@ -121,8 +121,15 @@ try {
     if (!$healthy) { throw 'Updated bridge did not serve the monitor and a valid usage snapshot' }
 
     $nexusSettings = Join-Path $env:ProgramData 'Nexus\settings.json'
-    if (Test-Path $nexusSettings) {
-        $nexus = Get-Content -LiteralPath $nexusSettings -Raw | ConvertFrom-Json
+    $nexus = $null
+    try {
+        if (Test-Path $nexusSettings) { $nexus = Get-Content -LiteralPath $nexusSettings -Raw | ConvertFrom-Json }
+    } catch [UnauthorizedAccessException] {
+        # Nexus can keep its folder to administrators. The option is a convenience, so it
+        # stays as it is and the installation goes on.
+        Write-Warning 'Nexus does not let this user read its settings. If the card is covered or pushed aside, turn off "Keep panel clear of other windows" in Nexus.'
+    }
+    if ($nexus) {
         $headers = @{ Authorization = 'Bearer ' + $nexus.auth.token }
         $preferences = Invoke-RestMethod 'http://127.0.0.1:9400/preferences' -Headers $headers -TimeoutSec 5
         $state.nexusReserveMonitor = $preferences.panel.reserveMonitor
