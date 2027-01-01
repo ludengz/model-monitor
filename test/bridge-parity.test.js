@@ -11,7 +11,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { Driver, MockProviders, PROGRAMS, SECRET } = require("../bridge/parity/driver");
+const { Driver, MockProviders, PROGRAMS, SECRET, SHORT_TIMEOUT } = require("../bridge/parity/driver");
 
 // Without the Rust build this file says so once, and the other suites still run.
 if (!fs.existsSync(PROGRAMS.driver)) {
@@ -224,7 +224,7 @@ test("timeouts, dropped connections and garbage from Claude", async () => {
     { at: 390, codex: codexOk(), claude: { garbage: true } },
     { at: 510, codex: codexOk(), claude: claudeOk(), fable: { hang: true } },
     { at: 540, codex: codexOk(), fable: { truncated: true, body: { limits: [] } } },
-  ]);
+  ], { args: SHORT_TIMEOUT });
   assert.equal(run.trace[1].answer.snapshot.claude._retryDelayMs, 30_000);
   assert.equal(run.trace[3].answer.snapshot.claude._retryDelayMs, 120_000);
   assert.ok(events(run).includes("claude_fable_unavailable"));
@@ -539,7 +539,7 @@ test("Antigravity: pools, ports and the extension server", async () => {
     ];
     const runs = [];
     for (const kind of ["node", "rust"]) {
-      const driver = await Driver.start(kind, { env: { PARITY_DISCOVERY: discovery } });
+      const driver = await Driver.start(kind, { args: SHORT_TIMEOUT, env: { PARITY_DISCOVERY: discovery } });
       antigravity.requests = [];
       secure.requests = [];
       try {
