@@ -4,10 +4,22 @@
 //! FAKE_CODEX_RESULT names a file with the JSON result of `account/rateLimits/read`. It is
 //! read for every request, so a test can change it. FAKE_CODEX_MODE names a file with one
 //! word: how to behave from now on. FAKE_CODEX_TRACE names a file that gets a line for
-//! every start, request and end: the event, the process and the time in microseconds.
+//! every start, request and end: the event, the process, the time in microseconds and when
+//! the process started. `fake-codex started <pid>` prints the last of these for a process
+//! that is running, because the number of one that ended may be another's by then.
 
 use std::io::{BufRead, Write};
 use std::time::Duration;
+
+use model_monitor_bridge::process::{Identity, identify};
+
+/// In milliseconds since 1970, or 0 where the system does not say.
+fn started(pid: u32) -> Option<i64> {
+    identify(pid).map(|identity| match identity {
+        Identity::Started(started) => started,
+        Identity::Unverified => 0,
+    })
+}
 
 fn read(variable: &str) -> String {
     std::env::var_os(variable).and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default()
@@ -17,7 +29,9 @@ fn trace(event: &str) {
     if let Some(path) = std::env::var_os("FAKE_CODEX_TRACE") {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_micros();
-        let _ = file.and_then(|mut file| writeln!(file, "{event} {} {now}", std::process::id()));
+        let pid = std::process::id();
+        let started = started(pid).unwrap_or_default();
+        let _ = file.and_then(|mut file| writeln!(file, "{event} {pid} {now} {started}"));
     }
 }
 
@@ -34,6 +48,14 @@ fn main() {
         // The grandchild of the "tree" mode.
         trace("grandchild");
         std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    if let [command, pid] = arguments.as_slice()
+        && command == "started"
+    {
+        if let Some(started) = started(pid.parse().expect("a process id")) {
+            print!("{started}");
+        }
         return;
     }
     assert_eq!(arguments, ["app-server", "--stdio"], "unexpected arguments");

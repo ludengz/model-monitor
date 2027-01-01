@@ -48,13 +48,15 @@ async function freePort() {
   await new Promise((resolve) => server.close(resolve));
   return port;
 }
-function isAlive(pid) {
+// Windows soon gives the number of a program that ended to another one, so a program that
+// said when it started is known by both.
+function isAlive({ pid, started }) {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  return started === undefined || spawnSync(PROGRAMS.fakeCodex, ["started", String(pid)], { encoding: "utf8" }).stdout === started;
 }
 
 // A folder, its settings and the bridges started in it.
@@ -120,7 +122,7 @@ class Run {
   }
   mode(word) { fs.writeFileSync(this.codex.mode, word); }
   trace() { return fs.existsSync(this.codex.trace) ? fs.readFileSync(this.codex.trace, "utf8").trim().split("\n").map((line) => line.split(" ")) : []; }
-  pids(event = "start") { return this.trace().filter(([name]) => name === event).map(([, pid]) => Number(pid)); }
+  pids(event = "start") { return this.trace().filter(([name]) => name === event).map(([, pid, , started]) => ({ pid: Number(pid), started })); }
   log() { return fs.existsSync(this.files.log) ? fs.readFileSync(this.files.log, "utf8") : ""; }
   events() { return this.log().trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)); }
   lock() { return path.join(path.dirname(this.files.output), "bridge.lock"); }
@@ -235,11 +237,19 @@ test.describe("the bridge as a program", { concurrency: 6 }, () => {
     await run.snapshot("a snapshot");
     const [codex] = run.pids();
     parent.kill("SIGKILL");
-    await until("the bridge to end", () => !isAlive(pid) && !isAlive(codex), 5_000);
+    await until("the bridge to end", () => !isAlive({ pid }) && !isAlive(codex), 5_000);
     assert.equal(fs.existsSync(run.lock()), false);
     const next = run.start();
     await run.snapshot("the next bridge on the same port");
     assert.equal(next.exitCode, null);
+  });
+
+  scenario("a program that got the number of an ended app-server is not taken for it", {}, async (run) => {
+    run.start();
+    await run.snapshot("a snapshot");
+    const [codex] = run.pids();
+    assert.equal(isAlive(codex), true);
+    assert.equal(isAlive({ ...codex, started: "1" }), false);
   });
 
   scenario("a bridge that was killed leaves a lock the next one takes over", {}, async (run) => {
@@ -433,7 +443,7 @@ test.describe("the bridge as a program", { concurrency: 6 }, () => {
       assert.equal(line.event, "provider_refresh_failed");
       assert.match(line.message, message);
       assert.ok(run.pids().length >= 2);
-      await until("the earlier app-servers to end", () => run.pids().slice(0, -1).every((pid) => !isAlive(pid)), 5_000);
+      await until("the earlier app-servers to end", () => run.pids().slice(0, -1).every((codex) => !isAlive(codex)), 5_000);
       assert.doesNotMatch(run.log() + JSON.stringify(recovered), new RegExp(SECRET));
     });
   }
