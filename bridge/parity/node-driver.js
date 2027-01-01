@@ -10,7 +10,7 @@ const bridge = require("../../codex-usage-bridge");
 
 const options = bridge.parseArgs(process.argv.slice(2));
 if (process.env.PARITY_DISCOVERY) {
-  options.antigravitySpawnSyncImpl = () => spawnSync(process.env.PARITY_DISCOVERY, [], { encoding: "utf8" });
+  options.antigravitySpawnSyncImpl = () => spawnSync(`"${process.env.PARITY_DISCOVERY}"`, { encoding: "utf8", shell: true });
 }
 let previous = null;
 let server = null;

@@ -128,6 +128,8 @@ class Run {
   async close() {
     for (const child of this.children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await Promise.all(this.children.map((child) => child.ended));
+    // The app-servers notice a moment later, and write one more line on the way out.
+    for (let tries = 0; tries < 200 && this.pids().some(isAlive); tries++) await sleep(25);
     await this.providers?.stop();
     fs.rmSync(this.folder.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -151,8 +153,9 @@ function raw(port, text) {
     socket.setTimeout(8_000, () => socket.destroy(new Error("no answer")));
     socket.on("data", (chunk) => { answer += chunk; });
     socket.on("close", () => resolve(answer));
-    // A request cut off in the middle is answered and then reset.
-    socket.on("error", (error) => (answer ? resolve(answer) : reject(error)));
+    // A request cut off in the middle is answered and then reset, and not every system
+    // hands out an answer that a reset followed.
+    socket.on("error", (error) => (error.code === "ECONNRESET" ? resolve(answer || "reset") : reject(error)));
   });
 }
 function ask(port, { method = "GET", target = "/usage.json", headers = {} } = {}) {
@@ -378,7 +381,7 @@ test.describe("the bridge as a program", { concurrency: 6 }, () => {
       const absolute = await raw(run.port, `GET http://${here}/usage.json HTTP/1.1\r\nHost: ${here}\r\nConnection: close\r\n\r\n`);
       assert.match(absolute, /^HTTP\/1\.1 404 /);
       const long = await raw(run.port, `GET /usage.json HTTP/1.1\r\nHost: ${here}\r\nX: ${"x".repeat(20_000)}\r\n\r\n`);
-      assert.match(long, /^HTTP\/1\.1 431 /);
+      assert.match(long, /^(?:HTTP\/1\.1 431 |reset$)/);
       assert.match(await raw(run.port, "nonsense\r\n\r\n"), /^HTTP\/1\.1 400 /);
     } finally {
       reference.closeAllConnections();

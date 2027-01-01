@@ -646,12 +646,13 @@ test("diagnostics are redacted alike", async () => {
   }
 });
 
+// Local times are read in the time zone of the system, which a test on Windows cannot set.
 test("dates are read alike", async () => {
   const values = [
     "2027-01-05T04:00:00.997212+00:00", "2027-01-05T04:00:00Z", "2027-01-05T04:00Z", "2027-01-05", "2027-01", "2027", "2027-01-05T04:00:00", "2027-07-05T04:00:00.5", "2027-01-05T24:00:00Z", "2027-01-05T24:00:01Z",
     "2027-01-05T04:00:00+05:30", "2027-01-05T04:00:00-0800", "2027-01-05 04:00:00Z", "2027-02-30T00:00:00Z", "2027-13-01", "2027-01-32", "2027-01-05T25:00:00Z", "2027-01-05T04:60:00Z", "2027-01-05T04:00:60Z", "", "soon", "2027-01-05T", "2027-01-05T04", "2024-02-29T12:00:00.123456789Z", "1969-12-31T23:59:59.999Z",
   ];
-  const drivers = await Promise.all(["node", "rust"].map((kind) => Driver.start(kind, { env: { TZ: "America/New_York" } })));
+  const drivers = await Promise.all(["node", "rust"].map((kind) => Driver.start(kind, { env: process.platform === "win32" ? {} : { TZ: "America/New_York" } })));
   try {
     const [node, rust] = await Promise.all(drivers.map((driver) => driver.send("dates", { values })));
     values.forEach((value, index) => assert.equal(rust.values[index], node.values[index], value));

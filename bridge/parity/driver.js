@@ -39,7 +39,7 @@ function makeFolder() {
 // What a bridge under test inherits. HOME is the test's own folder, so that a default
 // path can never reach a real login.
 function environment(folder, extra = {}) {
-  const kept = ["PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR", "ProgramFiles"];
+  const kept = ["PATH", "PATHEXT", "ComSpec", "SystemRoot", "TEMP", "TMP", "TMPDIR", "ProgramFiles"];
   return {
     ...Object.fromEntries(kept.filter((name) => process.env[name]).map((name) => [name, process.env[name]])),
     HOME: folder.directory,

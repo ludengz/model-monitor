@@ -25,6 +25,9 @@ const MAX_STDERR_UNITS: usize = 4_096;
 const STDERR_TAIL_BYTES: usize = (MAX_STDERR_UNITS + 1) * 3;
 /// How long the last output of a program that has ended is waited for.
 const LAST_OUTPUT: Duration = Duration::from_millis(100);
+/// How long a program that has closed its output is given to end, so that the log can
+/// say how it ended.
+const EXIT_STATUS: Duration = Duration::from_secs(1);
 const MAX_CREDITS: f64 = 1e12;
 
 /// How to start the app-server.
@@ -271,7 +274,7 @@ impl AppServer {
 
     /// The error for an app-server that has closed its output or is gone.
     async fn ended(&mut self) -> BridgeError {
-        let (code, signal) = match timeout(LAST_OUTPUT, self.child.wait()).await {
+        let (code, signal) = match timeout(EXIT_STATUS, self.child.wait()).await {
             Ok(Ok(status)) => (status.code(), signal_name(status)),
             _ => (None, None),
         };

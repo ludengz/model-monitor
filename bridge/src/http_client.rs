@@ -154,7 +154,11 @@ impl Client {
     async fn request(&self, method: Method, url: &str, headers: &[(&'static str, &str)], body: Bytes) -> Result<Response> {
         let uri: Uri = url.parse().map_err(|_| Failure::Broken)?;
         let host = uri.host().ok_or(Failure::Broken)?.to_owned();
-        let secure = uri.scheme_str() == Some("https");
+        let secure = match uri.scheme_str() {
+            Some("https") => true,
+            Some("http") => false,
+            _ => return Err(Failure::Broken),
+        };
         // A login never travels unencrypted, except to a stand-in on this machine.
         if !secure && !host.parse().is_ok_and(|address: IpAddr| address.is_loopback()) {
             return Err(Failure::Broken);
