@@ -174,7 +174,7 @@ Background research: `docs/research/nexus-3-integration.md` (why a standalone wi
 
 ## Checks
 
-- `npm run verify`: syntax checks, PowerShell parse check, `npm run bridge:check` (rustfmt, Clippy, `cargo test`), the tests in `test/`, and the public-safety scan. CI runs it on Windows and macOS.
+- `npm run verify`: syntax checks, PowerShell parse check, `npm run bridge:check` (rustfmt, Clippy, `cargo test`), the tests in `test/`, and the public-safety scan. CI runs it on Windows and macOS, and on Windows also builds the app and runs `test/windows/check-bridge.ps1`.
 - `npm run monitor:build`: host build plus placement tests.
 - `npm run monitor:preview [-- weekly|busy|calm|stale|credits|waiting]`: card at `http://127.0.0.1:17778/monitor`, panel at `/monitor/tray`.
 - `npm run mac:test`, `npm run mac:build`, `npm run mac:install`: Swift tests, the app bundle in `macos/build`, and an install into `/Applications` (macOS only, not in CI). `npm run mac:test-app` runs the built app without Node.js, network or Keychain beside an installed one.
