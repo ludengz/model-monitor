@@ -247,8 +247,8 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(titles(usage.menu), ["Waiting for usage data…", "---", "Show Percent Left", "Show Percent Used", "Pinned Limit Style", "Notify at Limits", "---", "Quit Model Monitor"])
         XCTAssertEqual(usage.menu.items[0].isEnabled, false)
 
-        usage.apply(view(nil, connected: false), extras: .init(problem: "Node.js 22.12 or newer is needed and was not found.", loginItem: nil))
-        XCTAssertEqual(usage.menu.items[0].title, "Node.js 22.12 or newer is needed and was not found.")
+        usage.apply(view(nil, connected: false), extras: .init(problem: "The usage bridge could not be started.", loginItem: nil))
+        XCTAssertEqual(usage.menu.items[0].title, "The usage bridge could not be started.")
 
         // The bridge went away after a reading: the last values stay, under a line that says so.
         usage.apply(view(snapshot(), connected: false), extras: .init(problem: nil, loginItem: nil))

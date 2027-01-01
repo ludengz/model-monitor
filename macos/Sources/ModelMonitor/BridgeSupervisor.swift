@@ -7,28 +7,26 @@ struct Resources {
     let bridge: URL
     let model: URL
     let menu: URL
-    let preload: URL
 
     static func locate() -> Resources? {
         let files = FileManager.default
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
         if let bundled = Bundle.main.resourceURL {
             let resources = Resources(
-                bridge: bundled.appendingPathComponent("bridge/codex-usage-bridge.js"),
-                model: bundled.appendingPathComponent("bridge/monitor/model.js"),
-                menu: bundled.appendingPathComponent("menubar.js"),
-                preload: bundled.appendingPathComponent("exit-with-parent.js")
+                bridge: helpers.appendingPathComponent("model-monitor-bridge"),
+                model: bundled.appendingPathComponent("model.js"),
+                menu: bundled.appendingPathComponent("menubar.js")
             )
             if files.fileExists(atPath: resources.bridge.path) { return resources }
         }
         // A development build lives somewhere under the repository's macos folder.
         var folder = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
         for _ in 0..<8 {
-            if files.fileExists(atPath: folder.appendingPathComponent("codex-usage-bridge.js").path) {
+            if files.fileExists(atPath: folder.appendingPathComponent("bridge/Cargo.toml").path) {
                 return Resources(
-                    bridge: folder.appendingPathComponent("codex-usage-bridge.js"),
+                    bridge: folder.appendingPathComponent("bridge/target/release/model-monitor-bridge"),
                     model: folder.appendingPathComponent("monitor/model.js"),
-                    menu: folder.appendingPathComponent("macos/menubar.js"),
-                    preload: folder.appendingPathComponent("macos/exit-with-parent.js")
+                    menu: folder.appendingPathComponent("macos/menubar.js")
                 )
             }
             folder.deleteLastPathComponent()
@@ -51,18 +49,22 @@ final class BridgeSupervisor {
 
     private let resources: Resources
     private let dataDirectory: URL
+    private let port: Int?
     private var process: Process?
     private var input: Pipe?
-    private var runtime: NodeRuntime?
+    private var searchPath: String?
     private var searching = false
     private var stopping = false
     private var startedAt = Date.distantPast
     private var nextAttempt = Date.distantPast
     private var delay: TimeInterval = 2
 
-    init(resources: Resources) {
+    /// dataDirectory and port are for a test that runs beside an installed copy.
+    init(resources: Resources, dataDirectory: URL? = nil, port: Int? = nil) {
         self.resources = resources
-        dataDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ModelMonitor", isDirectory: true)
+        self.dataDirectory = dataDirectory
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ModelMonitor", isDirectory: true)
+        self.port = port
     }
 
     var isRunning: Bool { process != nil }
@@ -71,49 +73,39 @@ final class BridgeSupervisor {
     /// after a failure. Call it whenever the snapshot cannot be read.
     func ensureRunning() {
         guard process == nil, !searching, !stopping, Date() >= nextAttempt else { return }
-        if let runtime {
-            launch(runtime)
+        if let searchPath {
+            launch(searchPath: searchPath)
             return
         }
-        // Finding Node.js can run the login shell, which takes as long as its profile.
+        // This can run the login shell, which takes as long as its profile.
         searching = true
         DispatchQueue.global(qos: .utility).async {
-            let result = NodeLocator.locate()
+            let searchPath = CommandSearchPath.locate()
             DispatchQueue.main.async {
                 self.searching = false
-                switch result {
-                case .found(let runtime):
-                    self.runtime = runtime
-                    self.launch(runtime)
-                case .outdated(let version):
-                    self.problem = "Node.js \(version) is too old. Version 22.12 or newer is needed."
-                    self.nextAttempt = Date().addingTimeInterval(60)
-                case .missing:
-                    self.problem = "Node.js 22.12 or newer is needed and was not found."
-                    self.nextAttempt = Date().addingTimeInterval(60)
-                }
+                self.searchPath = searchPath
+                self.launch(searchPath: searchPath)
             }
         }
     }
 
-    private func launch(_ runtime: NodeRuntime) {
+    private func launch(searchPath: String) {
         guard !stopping else { return }
         do {
             try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
             let child = Process()
-            child.executableURL = URL(fileURLWithPath: runtime.executable)
+            child.executableURL = resources.bridge
             child.arguments = [
-                "--require", resources.preload.path,
-                resources.bridge.path,
                 "--output", dataDirectory.appendingPathComponent("usage.json").path,
                 "--log", dataDirectory.appendingPathComponent("bridge.log").path,
-            ]
+                "--exit-with-parent",
+            ] + (port.map { ["--port", String($0)] } ?? [])
             child.currentDirectoryURL = dataDirectory
             var environment = ProcessInfo.processInfo.environment
-            environment["PATH"] = runtime.searchPath
+            environment["PATH"] = searchPath
             child.environment = environment
-            // The bridge stops when this pipe closes (exit-with-parent.js), which is
-            // what happens if the app ends without the chance to stop it.
+            // The bridge stops when this pipe closes (--exit-with-parent), which is what
+            // happens if the app ends without the chance to stop it.
             let pipe = Pipe()
             child.standardInput = pipe
             child.standardOutput = FileHandle.nullDevice
@@ -128,8 +120,6 @@ final class BridgeSupervisor {
             problem = nil
             onLaunch()
         } catch {
-            // The Node.js found earlier may be gone; look again next time.
-            self.runtime = nil
             problem = "The usage bridge could not be started."
             backOff()
         }

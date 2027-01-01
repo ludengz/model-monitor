@@ -27,6 +27,7 @@ if (!(Test-Path -LiteralPath $dotnet)) {
         throw "Install .NET 10 SDK, or run this script with -BootstrapSdk for a project-local SDK."
     }
 }
+& (Join-Path $PSScriptRoot "build-bridge.ps1") -BootstrapSdk:$BootstrapSdk
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = "false"

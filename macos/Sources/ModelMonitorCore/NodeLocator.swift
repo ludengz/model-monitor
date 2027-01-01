@@ -1,37 +1,20 @@
 import Foundation
 
-/// The Node.js that runs the bridge, and the PATH the bridge gets, so that it can
-/// find the codex CLI the same way a terminal does.
-public struct NodeRuntime: Equatable {
-    public let executable: String
-    public let version: [Int]
-    public let searchPath: String
-}
-
-public enum NodeSearch: Equatable {
-    case found(NodeRuntime)
-    /// Node.js exists, but none is new enough; the newest version found.
-    case outdated(String)
-    case missing
-}
-
-/// An app started from Finder or at login gets a bare PATH (/usr/bin:/bin:...),
-/// which holds neither Node.js nor the codex CLI. This looks where they are
-/// installed: the PATH of the user's login shell, then the usual install folders.
-public enum NodeLocator {
-    public static let minimum = [22, 12, 0]
+/// The PATH the bridge gets, so that it finds the codex CLI the same way a terminal does.
+///
+/// An app started from Finder or at login gets a bare PATH (/usr/bin:/bin:...), which
+/// does not hold the codex CLI. This looks where it is installed: the PATH of the user's
+/// login shell, then the usual install folders. Those of the Node.js version managers are
+/// among them, because npm installs codex beside the node that its entry script needs.
+public enum CommandSearchPath {
     static let marker = "__MODEL_MONITOR_PATH__"
 
-    public static func parseVersion(_ text: String) -> [Int]? {
+    static func parseVersion(_ text: String) -> [Int]? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("v") else { return nil }
         let core = trimmed.dropFirst().prefix { $0.isNumber || $0 == "." }
         let parts = core.split(separator: ".").compactMap { Int($0) }
         return parts.count == 3 ? parts : nil
-    }
-
-    public static func meetsMinimum(_ version: [Int]) -> Bool {
-        !version.lexicographicallyPrecedes(minimum)
     }
 
     /// The PATH printed between two markers, which keeps it apart from anything a
@@ -45,8 +28,8 @@ public enum NodeLocator {
 
     /// Folders to search, most specific first, without repeats: the login shell's
     /// PATH, the PATH this process has, then where version managers and installers
-    /// put Node.js. versions lists the entries of a folder (the nvm versions).
-    public static func searchDirectories(
+    /// put commands. versions lists the entries of a folder (the nvm versions).
+    public static func directories(
         home: String,
         shellPath: String?,
         processPath: String?,
@@ -78,24 +61,6 @@ public enum NodeLocator {
         return directories.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
     }
 
-    /// The first Node.js on the search path that is new enough.
-    public static func search(
-        directories: [String],
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
-        versionOf: (String) -> String? = { run($0, ["--version"], timeout: 5) }
-    ) -> NodeSearch {
-        var newestOutdated: [Int]?
-        for directory in directories {
-            let candidate = "\(directory)/node"
-            guard isExecutable(candidate), let version = versionOf(candidate).flatMap(parseVersion) else { continue }
-            if meetsMinimum(version) {
-                return .found(NodeRuntime(executable: candidate, version: version, searchPath: directories.joined(separator: ":")))
-            }
-            if newestOutdated.map({ $0.lexicographicallyPrecedes(version) }) ?? true { newestOutdated = version }
-        }
-        return newestOutdated.map { .outdated($0.map(String.init).joined(separator: ".")) } ?? .missing
-    }
-
     /// Asks the login shell for its PATH. Only shells with POSIX syntax are asked;
     /// for any other the install folders have to do. This can take as long as the
     /// shell profile does, so keep it off the main thread.
@@ -105,10 +70,11 @@ public enum NodeLocator {
         return parseShellPath(output)
     }
 
-    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment) -> NodeSearch {
+    /// The whole PATH. It can take seconds: see loginShellPath.
+    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         let home = environment["HOME"] ?? NSHomeDirectory()
         let shellPath = loginShellPath(shell: environment["SHELL"])
-        return search(directories: searchDirectories(home: home, shellPath: shellPath, processPath: environment["PATH"]))
+        return directories(home: home, shellPath: shellPath, processPath: environment["PATH"]).joined(separator: ":")
     }
 
     /// Runs a program and returns what it printed, or nil when it failed, could not

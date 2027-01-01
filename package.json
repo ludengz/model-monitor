@@ -12,12 +12,18 @@
     "monitor:build": "pwsh -NoProfile -File scripts/build-monitor.ps1 -BootstrapSdk",
     "monitor:install": "pwsh -NoProfile -File install-monitor.ps1",
     "monitor:preview": "node scripts/preview-monitor.js",
+    "bridge:build": "node scripts/cargo.js build --release --locked --bin model-monitor-bridge",
+    "bridge:check": "node scripts/cargo.js fmt --check && node scripts/cargo.js clippy --locked --all-targets -- -D warnings && node scripts/cargo.js test --locked --lib && npm run bridge:test-programs",
+    "bridge:test-programs": "node scripts/cargo.js build --locked --bins --examples",
+    "bridge:benchmark": "node scripts/benchmark-bridge.js",
+    "bridge:check-windows": "pwsh -NoProfile -File test/windows/check-bridge.ps1",
     "mac:build": "bash macos/build.sh",
     "mac:install": "bash macos/build.sh --install",
     "mac:test": "swift test --package-path macos",
-    "check": "node --check codex-usage-bridge.js && node --check monitor/model.js && node --check monitor/monitor.js && node --check monitor/tray.js && node --check macos/menubar.js && node --check macos/exit-with-parent.js && node --check scripts/preview-monitor.js && node --check scripts/check-public-safety.js",
+    "mac:test-app": "bash macos/test-packaged-app.sh",
+    "check": "node --check codex-usage-bridge.js && node --check monitor/model.js && node --check monitor/monitor.js && node --check monitor/tray.js && node --check macos/menubar.js && node --check macos/exit-with-parent.js && node --check scripts/preview-monitor.js && node --check scripts/check-public-safety.js && node --check scripts/cargo.js && node --check scripts/benchmark-bridge.js && node --check bridge/parity/driver.js && node --check bridge/parity/node-driver.js && node --check bridge/parity/node-preload.js && node --check bridge/parity/mock-providers.js",
     "scan": "node scripts/check-public-safety.js",
-    "test": "node --test",
-    "verify": "npm run check && pwsh -NoProfile -File scripts/check-powershell-syntax.ps1 && node --test && node scripts/check-public-safety.js"
+    "test": "node --test \"test/*.test.js\"",
+    "verify": "npm run check && pwsh -NoProfile -File scripts/check-powershell-syntax.ps1 && npm run bridge:check && npm test && node scripts/check-public-safety.js"
   }
 }

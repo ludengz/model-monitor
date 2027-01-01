@@ -9,13 +9,22 @@ permissions:
 
 jobs:
   verify:
-    runs-on: windows-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The bridge has parts of its own on each system.
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.12.0
           cache: npm
+      # The images bring rustup; bridge/rust-toolchain.toml names the version.
+      - run: rustup toolchain install
+        working-directory: bridge
       - run: npm ci
       - run: npm run verify
+      - run: npm run bridge:build

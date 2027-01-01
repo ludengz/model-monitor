@@ -259,27 +259,23 @@ final class AlertQueueTests: XCTestCase {
     }
 }
 
-final class NodeLocatorTests: XCTestCase {
+final class CommandSearchPathTests: XCTestCase {
     func testVersions() {
-        XCTAssertEqual(NodeLocator.parseVersion("v24.22.3\n"), [24, 22, 3])
-        XCTAssertEqual(NodeLocator.parseVersion("v22.12.0-nightly"), [22, 12, 0])
-        XCTAssertNil(NodeLocator.parseVersion("24.22.3"))
-        XCTAssertNil(NodeLocator.parseVersion("command not found"))
-        XCTAssertTrue(NodeLocator.meetsMinimum([22, 12, 0]))
-        XCTAssertTrue(NodeLocator.meetsMinimum([24, 0, 0]))
-        XCTAssertFalse(NodeLocator.meetsMinimum([22, 11, 9]))
-        XCTAssertFalse(NodeLocator.meetsMinimum([20, 19, 0]))
+        XCTAssertEqual(CommandSearchPath.parseVersion("v24.22.3\n"), [24, 22, 3])
+        XCTAssertEqual(CommandSearchPath.parseVersion("v22.12.0-nightly"), [22, 12, 0])
+        XCTAssertNil(CommandSearchPath.parseVersion("24.22.3"))
+        XCTAssertNil(CommandSearchPath.parseVersion("notes.txt"))
     }
 
     func testTheShellPathIsReadBetweenItsMarkers() {
-        let marker = NodeLocator.marker
-        XCTAssertEqual(NodeLocator.parseShellPath("motd from a profile\n\(marker)/opt/bin:/usr/bin\(marker)"), "/opt/bin:/usr/bin")
-        XCTAssertNil(NodeLocator.parseShellPath("no markers at all"))
-        XCTAssertNil(NodeLocator.parseShellPath("\(marker)\(marker)"))
+        let marker = CommandSearchPath.marker
+        XCTAssertEqual(CommandSearchPath.parseShellPath("motd from a profile\n\(marker)/opt/bin:/usr/bin\(marker)"), "/opt/bin:/usr/bin")
+        XCTAssertNil(CommandSearchPath.parseShellPath("no markers at all"))
+        XCTAssertNil(CommandSearchPath.parseShellPath("\(marker)\(marker)"))
     }
 
     func testSearchOrderPrefersTheShellThenInstallFolders() {
-        let directories = NodeLocator.searchDirectories(
+        let directories = CommandSearchPath.directories(
             home: "/Users/example",
             shellPath: "/Users/example/tools/bin:/usr/bin",
             processPath: "/usr/bin:/bin:relative/ignored",
@@ -297,24 +293,19 @@ final class NodeLocatorTests: XCTestCase {
         XCTAssertFalse(directories.contains("relative/ignored"))
     }
 
-    func testSearchSkipsAnOldNodeForANewerOneFurtherOn() {
-        let versions = ["/a/node": "v18.20.0", "/b/node": "v24.1.0"]
-        let result = NodeLocator.search(directories: ["/a", "/missing", "/b"], isExecutable: { versions[$0] != nil }, versionOf: { versions[$0] })
-        XCTAssertEqual(result, .found(NodeRuntime(executable: "/b/node", version: [24, 1, 0], searchPath: "/a:/missing:/b")))
-    }
-
-    func testSearchReportsTheNewestNodeThatIsTooOld() {
-        let versions = ["/a/node": "v18.20.0", "/b/node": "v20.5.1"]
-        XCTAssertEqual(NodeLocator.search(directories: ["/a", "/b"], isExecutable: { versions[$0] != nil }, versionOf: { versions[$0] }), .outdated("20.5.1"))
-        XCTAssertEqual(NodeLocator.search(directories: ["/a"], isExecutable: { _ in false }, versionOf: { _ in nil }), .missing)
+    func testThePathIsFoundWithoutAShellThatCanBeAsked() {
+        // What an app started from Finder has: a bare PATH, and here a shell with other syntax.
+        let path = CommandSearchPath.locate(environment: ["HOME": "/Users/example", "PATH": "/usr/bin:/bin", "SHELL": "/opt/homebrew/bin/fish"])
+        XCTAssertTrue(path.hasPrefix("/usr/bin:/bin:"))
+        XCTAssertTrue(path.split(separator: ":").contains("/Users/example/.local/bin"))
     }
 
     func testRunReturnsOutputAndGivesUpOnTime() {
-        XCTAssertEqual(NodeLocator.run("/bin/echo", ["hello"], timeout: 5), "hello\n")
-        XCTAssertNil(NodeLocator.run("/usr/bin/false", [], timeout: 5))
-        XCTAssertNil(NodeLocator.run("/nonexistent/program", [], timeout: 5))
+        XCTAssertEqual(CommandSearchPath.run("/bin/echo", ["hello"], timeout: 5), "hello\n")
+        XCTAssertNil(CommandSearchPath.run("/usr/bin/false", [], timeout: 5))
+        XCTAssertNil(CommandSearchPath.run("/nonexistent/program", [], timeout: 5))
         let started = Date()
-        XCTAssertNil(NodeLocator.run("/bin/sleep", ["30"], timeout: 0.3))
+        XCTAssertNil(CommandSearchPath.run("/bin/sleep", ["30"], timeout: 0.3))
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
 }

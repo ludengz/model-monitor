@@ -34,10 +34,12 @@ through the address on the `ludengz` GitHub profile before opening an issue.
   token-like credential, and absolute-path patterns before writing
   `%LOCALAPPDATA%\ClaudeUsageHwinfoBridge\bridge.log`; response bodies and Codex
   child-process stderr contents are not logged.
+- Logins are sent only to the providers' fixed HTTPS addresses, whose certificates are
+  checked; redirects are not followed, and no setting changes the addresses.
 
 ## Monitor window
 
-The monitor loads only `http://127.0.0.1:17777/monitor` and `/monitor/tray`. Its WebView2 host blocks external navigation, network origins, downloads, new windows, permissions, host objects, and developer tools. The bridge serves a fixed allowlist of display assets, the bundled font, and sanitized `/usage.json`. No general filesystem route is exposed. The pages run under a Content Security Policy that forbids inline scripts and style attributes.
+The monitor loads only `http://127.0.0.1:17777/monitor` and `/monitor/tray`. Its WebView2 host blocks external navigation, network origins, downloads, new windows, permissions, host objects, and developer tools. The bridge serves a fixed allowlist of display assets and the font, which are part of its program, and sanitized `/usage.json`. No filesystem route is exposed. The pages run under a Content Security Policy that forbids inline scripts and style attributes.
 
 Installation uses the existing Nexus bearer credential in memory only for the local preferences API, to change `panel.reserveMonitor` for window coexistence. The credential is not sent to the monitor, persisted in its installation record, or logged. Rollback records retain only the prior boolean setting. Provider authentication remains in the bridge.
 

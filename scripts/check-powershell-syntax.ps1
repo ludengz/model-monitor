@@ -3,6 +3,7 @@ $ErrorActionPreference = "Stop"
 $files = @(
     Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" -File
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "..") -Filter "*.ps1" -File
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "../test/windows") -Filter "*.ps1" -File
 )
 $hasErrors = $false
 
