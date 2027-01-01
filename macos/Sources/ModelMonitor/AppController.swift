@@ -7,6 +7,10 @@ struct Options {
     /// Such a run is a preview: its readings may be made up, so it keeps preferences
     /// and the alert record in memory and logs alerts instead of showing them.
     var bridgeURL: URL?
+    /// Run a bridge on this port with its data in this folder, beside an installed copy.
+    /// Like bridgeURL this makes the run a preview. Both are needed.
+    var bridgePort: Int?
+    var dataDirectory: URL?
     /// Quit after this many seconds.
     var exitAfter: TimeInterval?
     /// Log each view the status item draws.
@@ -29,6 +33,8 @@ struct Options {
         while index < arguments.count {
             switch arguments[index] {
             case "--url": bridgeURL = value().flatMap(URL.init(string:))
+            case "--bridge-port": bridgePort = value().flatMap(Int.init)
+            case "--data-dir": dataDirectory = value().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "--exit-after": exitAfter = value().flatMap(TimeInterval.init)
             case "--verbose": verbose = true
             case "--try-island": triesIsland = true
@@ -39,6 +45,11 @@ struct Options {
             }
             index += 1
         }
+    }
+
+    var ownBridge: (port: Int, data: URL)? {
+        guard let bridgePort, let dataDirectory else { return nil }
+        return (bridgePort, dataDirectory)
     }
 }
 
@@ -81,7 +92,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     init(options: Options) {
         self.options = options
-        let preview = options.bridgeURL != nil
+        let preview = options.bridgeURL != nil || options.ownBridge != nil
         store = preview ? MemoryStore() : DefaultsStore()
         notifier = Notifier(delivers: !preview)
     }
@@ -118,9 +129,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         if engine == nil { setupProblem = "Model Monitor is incomplete. Build it again." }
 
-        client = SnapshotClient(base: options.bridgeURL ?? Self.defaultBridge)
+        let own = options.ownBridge
+        client = SnapshotClient(base: options.bridgeURL ?? own.flatMap { URL(string: "http://127.0.0.1:\($0.port)") } ?? Self.defaultBridge)
         if options.bridgeURL == nil, let resources {
-            let supervisor = BridgeSupervisor(resources: resources)
+            let supervisor = BridgeSupervisor(resources: resources, dataDirectory: own?.data, port: own?.port)
             supervisor.onChange = { [weak self] in self?.redraw() }
             supervisor.onLaunch = { [weak self] in
                 // A bridge takes a few seconds to publish its first snapshot.

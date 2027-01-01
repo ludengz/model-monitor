@@ -8,6 +8,12 @@ if let directory = options.renderDirectory {
     exit(Preview.render(to: directory, snapshots: options.renderSnapshots) ? 0 : 1)
 }
 
+if (options.bridgePort == nil) != (options.dataDirectory == nil) {
+    // With one of them alone the run would share the other with an installed copy.
+    fputs("--bridge-port and --data-dir go together\n", stderr)
+    exit(64)
+}
+
 let application = NSApplication.shared
 let controller = AppController(options: options)
 application.delegate = controller

@@ -15,6 +15,7 @@ const EXCLUDED_DIRECTORIES = new Set([
   "obj",
   "coverage",
   "node_modules",
+  "target",
 ]);
 const TEXT_EXTENSIONS = new Set([
   ".cs",
@@ -27,8 +28,10 @@ const TEXT_EXTENSIONS = new Set([
   ".md",
   ".plist",
   ".ps1",
+  ".rs",
   ".sh",
   ".swift",
+  ".toml",
   ".vbs",
   ".yaml",
   ".yml",

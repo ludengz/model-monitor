@@ -2,6 +2,7 @@
 param([string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'ModelMonitor'))
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\windows-bridge.ps1')
 $statePath = Join-Path $InstallDir 'installation.json'
 $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
 if ($state.schemaVersion -ne 1) { throw 'Unsupported monitor installation record' }
@@ -16,7 +17,6 @@ if ($task) {
     Stop-ScheduledTask -TaskName 'Model Monitor' -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'Model Monitor' -Confirm:$false
 }
-$bridgeScript = Join-Path $state.bridgeDir 'codex-usage-bridge.js'
 foreach ($record in $state.files) {
     $destination = Join-Path $state.bridgeDir $record.relative
     $backup = Join-Path $state.backup $record.relative
@@ -28,15 +28,9 @@ foreach ($record in $state.files) {
         }
     }
 }
-if (Get-ScheduledTask -TaskName 'Claude Usage HWiNFO Codex Bridge' -ErrorAction SilentlyContinue) {
-    Disable-ScheduledTask -TaskName 'Claude Usage HWiNFO Codex Bridge' | Out-Null
-    Stop-ScheduledTask -TaskName 'Claude Usage HWiNFO Codex Bridge' -ErrorAction SilentlyContinue
-}
-Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object {
-    if ($_.CommandLine -and $_.CommandLine.Contains($bridgeScript, [StringComparison]::OrdinalIgnoreCase)) {
-        & "$env:SystemRoot\System32\taskkill.exe" /PID $_.ProcessId /T /F | Out-Null
-    }
-}
+# Whichever bridge runs now. The one started below is the one the old task names, so the
+# two never run side by side.
+Stop-Bridge 'Claude Usage HWiNFO Codex Bridge' $state.bridgeDir
 foreach ($record in $state.files) {
     if ($record.existed) { Copy-Item -LiteralPath (Join-Path $state.backup $record.relative) -Destination (Join-Path $state.bridgeDir $record.relative) -Force }
 }

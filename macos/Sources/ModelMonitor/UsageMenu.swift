@@ -20,7 +20,7 @@ final class UsageMenu: NSObject, NSMenuDelegate {
 
     /// What the menu shows beyond the usage view itself.
     struct Extras: Equatable {
-        /// Why there is no data, when the app knows (Node.js missing, for one).
+        /// Why there is no data, when the app knows (a bridge that does not start, for one).
         var problem: String?
         /// nil hides the item: outside an app bundle there is nothing to register.
         var loginItem: Bool?

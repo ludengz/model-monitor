@@ -49,36 +49,35 @@ A plan can hold credits, which are spent once a limit is reached. Each balance i
 
 ### Windows
 
-Requirements: Windows 11, PowerShell 7, Node.js 22.12+, and the WebView2 Runtime. Claude Code and the Codex CLI must be signed in. Kimi Code and Antigravity are optional.
+Requirements: Windows 11, PowerShell 7, the WebView2 Runtime, and the Visual Studio C++ build tools to build with. Claude Code and the Codex CLI must be signed in. Kimi Code and Antigravity are optional.
 
 ```powershell
 git clone https://github.com/ludengz/model-monitor.git
 cd model-monitor
-npm run verify
-npm run monitor:install
+pwsh -File install-monitor.ps1
 ```
 
-The installer builds the app (it downloads a hash-checked .NET 10 SDK into `.tools/` if you do not have one), starts the background bridge, and adds a logon task and a Start menu shortcut. No admin rights are needed. If Nexus is running, the installer turns off its "Keep panel clear of other windows" option so the two windows can overlap.
+The installer builds the app and its bridge (it downloads a hash-checked .NET 10 SDK and Rust into `.tools/` if you do not have them), starts the background bridge, and adds a logon task and a Start menu shortcut. No admin rights are needed. If Nexus is running, the installer turns off its "Keep panel clear of other windows" option so the two windows can overlap.
 
-To update, pull and run `npm run monitor:install` again. To undo, run `pwsh -File restore-monitor.ps1`. It puts back the previous bridge, tasks and Nexus option, and keeps every release and backup in `%LOCALAPPDATA%\ModelMonitor`.
+To update, pull and run it again. An installation with the earlier Node.js bridge is upgraded in place. To undo, run `pwsh -File restore-monitor.ps1`. It puts back the previous bridge, tasks and Nexus option, and keeps every release and backup in `%LOCALAPPDATA%\ModelMonitor`.
 
 ### macOS
 
-Requirements: macOS 13 or later, Xcode (built and tested with Swift 6.4), and Node.js 22.12+. Claude Code and the Codex CLI must be signed in. Kimi Code is optional.
+Requirements: macOS 13 or later, and Xcode (built and tested with Swift 6.4). Claude Code and the Codex CLI must be signed in. Kimi Code is optional.
 
 ```sh
 git clone https://github.com/ludengz/model-monitor.git
 cd model-monitor
-npm run mac:install
+RUST_BOOTSTRAP=1 bash macos/build.sh --install
 ```
 
-This builds `Model Monitor.app`, copies it to `/Applications` and starts it. The app starts the bridge itself and stops it when it quits, so there is no background service to manage. Turn on Launch at Login in its menu to keep it across restarts.
+This builds `Model Monitor.app`, copies it to `/Applications` and starts it. If you do not have Rust, a hash-checked copy goes into `.tools/`. The app starts the bridge itself and stops it when it quits, so there is no background service to manage. Turn on Launch at Login in its menu to keep it across restarts.
 
-To update, pull and run `npm run mac:install` again. To remove it, turn off Launch at Login, quit it from its menu, then delete the app and `~/Library/Application Support/ModelMonitor`.
+To update, pull and run it again. To remove it, turn off Launch at Login, quit it from its menu, then delete the app and `~/Library/Application Support/ModelMonitor`.
 
 ## How it works
 
-A background Node.js process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages, reset times and the Codex credit balance. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws.
+A background process, the bridge, reads each provider and serves a sanitized snapshot on `127.0.0.1:17777`. It is the only part that touches credentials. The panel and the card are WebView2 pages in a small WinForms host, and they only see percentages, reset times and the Codex credit balance. The panel page keeps running while hidden and drives the tray icon and the alerts. The card only draws. The bridge is one Rust program for both systems; it replaced a Node.js script, and [`docs/rust-bridge.md`](docs/rust-bridge.md) has what changed and how to go back.
 
 | Provider | Read from | Every |
 |---|---|---|
@@ -104,14 +103,15 @@ The macOS app is native (Swift, AppKit) and has no web view. It runs the same `m
 ## Development
 
 ```powershell
-npm run verify                    # syntax, tests, public-safety scan
-npm run monitor:build             # app build plus placement tests
+npm run verify                    # syntax, Rust checks, tests, public-safety scan
+npm run bridge:build              # the bridge alone
+npm run monitor:build             # Windows: bridge and app build plus placement tests
 npm run monitor:preview -- busy   # pages with synthetic data at http://127.0.0.1:17778/monitor
 npm run mac:test                  # macOS: Swift tests for the menu bar app
 npm run mac:build                 # macOS: Model Monitor.app in macos/build
 ```
 
-Preview scenarios are `weekly`, `busy`, `calm`, `stale`, `credits` and `waiting`. Design notes and provider details are in [`CLAUDE.md`](CLAUDE.md). Security reports go through [`SECURITY.md`](SECURITY.md).
+Development needs Node.js 22.12+ and Rust besides. Preview scenarios are `weekly`, `busy`, `calm`, `stale`, `credits` and `waiting`. Design notes and provider details are in [`CLAUDE.md`](CLAUDE.md). Security reports go through [`SECURITY.md`](SECURITY.md).
 
 ## License
 

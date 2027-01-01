@@ -3,7 +3,8 @@
 #   macos/build.sh             build only
 #   macos/build.sh --install   build, copy to /Applications and start it
 # The app carries the bridge and the usage model, so the installed copy does not
-# depend on this folder. It needs Node.js 22.12 or newer on the machine to run.
+# depend on this folder, nor on Rust or Node.js. Building it needs Rust; with
+# RUST_BOOTSTRAP=1 a missing toolchain is downloaded into .tools/rust.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,18 +15,21 @@ identifier="io.github.ludengz.ModelMonitor"
 version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$repo/package.json" | head -n 1)"
 [ -n "$version" ] || { echo "version not found in package.json" >&2; exit 1; }
 
+# As old as the app's own LSMinimumSystemVersion.
+MACOSX_DEPLOYMENT_TARGET=13.0 "$repo/scripts/cargo.sh" build --release --locked --bin model-monitor-bridge
+bridge="${CARGO_TARGET_DIR:-$repo/bridge/target}/release/model-monitor-bridge"
+
 swift build --package-path "$here" -c release
 binary="$(swift build --package-path "$here" -c release --show-bin-path)/ModelMonitor"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bridge"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/ModelMonitor"
 sed "s/__VERSION__/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
-# The bridge serves its pages from the monitor folder beside it, and the app
-# reads the usage model from the same copy.
-cp "$repo/codex-usage-bridge.js" "$app/Contents/Resources/bridge/"
-cp -R "$repo/monitor" "$app/Contents/Resources/bridge/monitor"
-cp "$here/menubar.js" "$here/exit-with-parent.js" "$app/Contents/Resources/"
+# The bridge has its pages inside it. Their font's license goes along.
+cp "$bridge" "$app/Contents/Helpers/model-monitor-bridge"
+cp "$repo/monitor/model.js" "$here/menubar.js" "$app/Contents/Resources/"
+cp "$repo/monitor/fonts/OFL.txt" "$app/Contents/Resources/Lexend-OFL.txt"
 
 # The icon is drawn by the app itself, so there is no image file to keep in step.
 iconset="$here/build/AppIcon.iconset"
@@ -34,8 +38,11 @@ rm -rf "$iconset"
 iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" "$iconset"
 rm -rf "$iconset"
 
-# An ad-hoc signature: enough for a build that runs where it was made.
+# An ad-hoc signature: enough for a build that runs where it was made. The bridge is
+# signed first, because the app's signature covers it.
+codesign --force --sign - --identifier "$identifier.bridge" "$app/Contents/Helpers/model-monitor-bridge"
 codesign --force --sign - --identifier "$identifier" "$app"
+codesign --verify --deep --strict "$app"
 echo "Built $app"
 
 if [ "${1:-}" = "--install" ]; then

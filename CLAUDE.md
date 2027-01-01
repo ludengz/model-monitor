@@ -2,7 +2,7 @@
 
 ## What This Is
 
-Model Monitor shows Claude Code, Codex, Kimi Code, and Google Antigravity usage windows on Windows: a live percentage in the taskbar tray and a usage panel with pace forecasts and alerts, plus an optional glass card for the HYTE Y70 touch display (beside HYTE Nexus 3, without modifying it). A background Node.js bridge holds every credential and publishes only a sanitized snapshot on loopback; the pages only render that snapshot. On macOS the same bridge and usage logic feed a native menu bar item (`macos/`).
+Model Monitor shows Claude Code, Codex, Kimi Code, and Google Antigravity usage windows on Windows: a live percentage in the taskbar tray and a usage panel with pace forecasts and alerts, plus an optional glass card for the HYTE Y70 touch display (beside HYTE Nexus 3, without modifying it). A background bridge (`bridge/`, in Rust) holds every credential and publishes only a sanitized snapshot on loopback; the pages only render that snapshot. On macOS the same bridge and usage logic feed a native menu bar item (`macos/`).
 
 ## Architecture
 
@@ -14,7 +14,7 @@ Anthropic API        codex app-server --stdio   Kimi /usages API       local quo
         \                       |                       /                        /
          +----------------------+----------------------+-----------------------+
                                            |
-                             codex-usage-bridge.js
+                             model-monitor-bridge
                                            |
               sanitized snapshot + /monitor assets on 127.0.0.1:17777
                                            |
@@ -27,13 +27,15 @@ Anthropic API        codex app-server --stdio   Kimi /usages API       local quo
 
 The snapshot contains only display-safe usage metadata: percentages, reset timestamps, plan type, bucket labels, status, fetch timestamps, and the Claude and Codex credit balances. Claude, Codex, Kimi, and Antigravity each carry independent `status`, `fetchedAt`, and public error fields so a single-provider failure does not freeze the healthy providers. The pages never read OAuth credentials or Antigravity session material, and never launch Codex.
 
+The bridge replaced a Node.js script in January 2027. `codex-usage-bridge.js` is still here: it is the reference that `test/bridge-parity.test.js` holds the Rust bridge to, `scripts/preview-monitor.js` serves the pages with it, and a rollback needs it. It is in no new installation. `docs/rust-bridge.md` has the contract, the intended differences, the module layout and the way back; the provider findings below hold for both.
+
 ## Install and lifecycle
 
 `monitor/` is the page and `desktop/` the self-contained WinForms/WebView2 host. `install-monitor.ps1` builds the host (`scripts/build-monitor.ps1`, which can bootstrap a hash-verified .NET 10 SDK into `.tools/`), updates the bridge and serves `/monitor` on the same loopback origin, creates the bridge task if it does not exist, installs a current-user logon task, and saves rollback backups. It disables only Nexus's `panel.reserveMonitor` via the local preferences API for window coexistence. `restore-monitor.ps1` restores the previous runtime configuration without deleting retained files.
 
 The monitor closes itself whenever a WebView2 process fails (a graphics driver reinstall triggers `GpuProcessExited`). Its task therefore has a one-minute watchdog trigger in addition to the logon trigger, and launches with `--auto`. A tray **Exit** writes `exited-session.txt` (the Windows logon session id) so automatic launches stay suppressed until the next sign-in; a manual Start-menu launch or a reinstall clears it. Both scripts disable the task before sending `--quit` so the watchdog cannot relaunch an old release mid-update.
 
-**Legacy names.** The bridge began as part of a HYTE Nexus 2 renderer patch, and an existing installation upgrades in place only while the names stay the same: the script is still `codex-usage-bridge.js`, its scheduled task is `Claude Usage HWiNFO Codex Bridge`, and its data and log live in `%LOCALAPPDATA%\ClaudeUsageHwinfoBridge`. The bridge still accepts the legacy `nexus-app://y70` origin. Do not rename these without a migration in both scripts.
+**Legacy names.** The bridge began as part of a HYTE Nexus 2 renderer patch, and an existing installation upgrades in place only while the names stay the same: its scheduled task is `Claude Usage HWiNFO Codex Bridge`, and its data and log live in `%LOCALAPPDATA%\ClaudeUsageHwinfoBridge`. The bridge still accepts the legacy `nexus-app://y70` origin. Do not rename these without a migration in both scripts. `scripts/windows-bridge.ps1` has what both need to recognize a bridge of this installation: the program by its full path, the script of an older installation by its command line. An upgrade changes only the action of the existing task and leaves the old script and its `monitor` folder in place, because a restore goes back to them.
 
 **Tray icon and usage panel.** `monitor/model.js` holds all usage logic (pace, forecast, which limit the tray shows, tooltip, alert dedupe, preferences) and is unit tested. The usage panel page (`tray.js`) is the core: the host loads it hidden at startup and keeps it loaded, and it refreshes every 10 s whether shown or not, posts `{type:"tray"}` and `{type:"alert"}` web messages, and draws only while shown. `takeAlerts` records an alert in `localStorage` before it is posted. The host only validates and draws the messages. WebView2 does not throttle the hidden page: with Runtime 158.0.4370.45 it fetched every 10 s for ten minutes hidden, after being shown once, with and without `--disable-background-timer-throttling` (measured with a request-logging proxy), so the environment passes no switch. Left click opens `TrayFlyout` (`desktop/TrayFlyout.cs`), the hidden-preloaded WebView2 on `/monitor/tray` that shares the browser process, uses system acrylic, and hides on deactivate. A manual second launch signals `Local\ModelMonitorShow-<hash>` to open it; `--auto` launches never do, so the watchdog cannot pop it up. Preferences (pinned limit, used/left, alerts) and alert dedupe keys live in the shared WebView2 profile's `localStorage`; the panel writes them and the card redraws on the `storage` event. `TrayPromotion` sets `IsPromoted` under `HKCU\Control Panel\NotifyIconSettings` for the new release's entry, copied from the previous release or 1, never overriding an explicit value, and re-adds the icon once so Explorer applies it without a sign-out. Both pages are served from the bridge asset allowlist.
 
@@ -53,7 +55,7 @@ The monitor closes itself whenever a WebView2 process fails (a graphics driver r
 
 ## macOS menu bar app
 
-`macos/` is a SwiftPM package: `ModelMonitorCore` (no AppKit, unit tested), the `ModelMonitor` executable, and `macos/build.sh`, which assembles `Model Monitor.app` (bridge, `monitor/` and glue under `Contents/Resources`, an icon drawn by the app's own `--make-icon`, an ad-hoc signature). It is an accessory app (`LSUIElement`): no Dock icon, no window.
+`macos/` is a SwiftPM package: `ModelMonitorCore` (no AppKit, unit tested), the `ModelMonitor` executable, and `macos/build.sh`, which assembles `Model Monitor.app` (the bridge in `Contents/Helpers`, signed before the app; `model.js` and `menubar.js` in `Contents/Resources`; an icon drawn by the app's own `--make-icon`, an ad-hoc signature). It is an accessory app (`LSUIElement`): no Dock icon, no window.
 
 **One model.** `UsageEngine` loads `monitor/model.js` unchanged into a `JSContext`, plus `macos/menubar.js`, which shapes its output for a menu (`view`) and wraps `takeAlerts` and the preference writes. JSON strings cross the boundary and are decoded with `Codable`; `MenuBarView.validated()` keeps the status item to three meters of up to three digits each, fractions within 0...1 and captions of a letter or two, or a short plain name in the full style, as the Windows host validates tray messages. Storage is two blocks backed by `UserDefaults`, under the same keys the pages use in `localStorage` (`modelMonitor.prefs`, `modelMonitor.alerts`). Do not reimplement pace, forecast or alert rules in Swift; add them to `model.js` and read them through `menubar.js`, which `test/menubar.test.js` covers in Node.
 
@@ -87,7 +89,7 @@ What came before, so that it is not tried again: two bare meters side by side (`
 
 **Menu.** A plain `NSMenu`, not a popover: it opens at once, dismisses itself, and takes keyboard and VoiceOver for free. `LimitRowView` rows (provider, period, two-tone bar, value, reset, forecast) are the chooser, and its heading says it takes up to three: clicking one pins it (check mark), clicking another pins that beside it, clicking a pinned one unpins it, Automatic unpins them all, and a dot marks the limit Automatic chose. A fourth pin replaces the one pinned longest ago. The pins are `pinned` and then the list `pinnedAlso` in `modelMonitor.prefs`, oldest first (`pinnedAlso` was a single id while there were two pins, and `readPrefs` still takes one); the Windows tray icon has room for one number and shows `pinned` only. `menubar.js` describes each pin with `trayState` as if it were the only one. `togglePin` counts from the pins on screen (the view's `pinned`), which the host passes in, so a pin whose limit is no longer reported does not hold one of the three places; the stored pin comes back with its limit unless the pins were changed meanwhile. Every row names its provider, because each row is a choice by itself: with the name on a provider's first row only, its second limit read as a row that belonged to nothing. `UsageMenu.apply` rebuilds the items only when the arrangement of limits changes and otherwise updates rows in place, so an open menu does not jump under the pointer. There is no quiet alert mode here, because there is no card to glow.
 
-**Bridge lifecycle.** With no bridge answering on `127.0.0.1:17777`, `BridgeSupervisor` starts one as a child: `node --require exit-with-parent.js codex-usage-bridge.js --output … --log …`, data in `~/Library/Application Support/ModelMonitor`. The preload ends the bridge with SIGTERM when its stdin pipe closes, which is the one signal a parent that was force-quit still sends, so no orphan keeps the port (checked: gone within a second of `kill -9`). There is no launch agent; Launch at Login is `SMAppService.mainApp`. A GUI app inherits a bare `PATH`, so `NodeLocator` asks the login shell for its `PATH` and then tries the usual install folders (nvm, Volta, fnm, mise, asdf, Homebrew), skipping a Node older than 22.12; the bridge child gets that search path so it can find `codex`. Failures back off from 2 s to 60 s and show as one line at the top of the menu.
+**Bridge lifecycle.** With no bridge answering on `127.0.0.1:17777`, `BridgeSupervisor` starts one as a child: `model-monitor-bridge --output … --log … --exit-with-parent`, data in `~/Library/Application Support/ModelMonitor`. The last argument ends the bridge when its stdin pipe closes, which is the one signal a parent that was force-quit still sends, so no orphan keeps the port (checked: gone within a second of `kill -9`). There is no launch agent; Launch at Login is `SMAppService.mainApp`. A GUI app inherits a bare `PATH`, so `CommandSearchPath` (in `NodeLocator.swift`, named for what it looked for first) asks the login shell for its `PATH` and adds the usual install folders (nvm, Volta, fnm, mise, asdf, Homebrew); the bridge gets that search path so it can find `codex`, and the `node` that an npm-installed one needs. Failures back off from 2 s to 60 s and show as one line at the top of the menu.
 
 **Notifications.** `model.js` decides; `AlertQueue` merges alerts that arrive within a minute, as the Windows host does. They are silent, a reset is `.passive`, and permission is requested only when the first alert is due or Notify at Limits is switched on.
 
@@ -101,12 +103,12 @@ Geometry, measured on a 16-inch MacBook Pro with the OLED display (Mac17,10) at 
 
 It is a window of the app's own (level 27: `MenuBarAgent` draws the system's island at 26, open menus are at 101) and not a Live Activity, which is what the design asked for. Tried first, with a probe app: (1) `Activity.request` throws `visibility` from an app without a window on screen. `NSApp.activate` does not help; any window does, even a clear one of 1 x 1 pt, after about 60 ms. An ad hoc signature is enough for the widget extension, but an app in a temporary folder "does not exist" to `liveactivitiesd`. (2) The request then succeeded and the island stayed empty. While Thaw hides any item with its Full method, macOS removes every Live Activity from the menu bar, the system's own included; Thaw's settings say so, and its Native method keeps them. So whether one-second updates join up into one movement on a Mac was never seen. The price of a window: it covers a Live Activity of the system for those eight seconds. To look at the island use still screenshots, because a screen recording puts its own indicator there.
 
-**Preview and tests.** `--url <bridge>` reads another bridge (the preview server) and never starts one; such a run keeps preferences and the alert record in memory and delivers no notifications, because a synthetic limit once left alert keys in the real defaults domain. `--render <dir> [--snapshot file]…` writes PNGs of the status item states and the water in both styles, the island refill and the menu rows without touching the screen, which is how `docs/images/menubar.png` is made. `swift test --package-path macos` covers the engine, alert queue, Node search, menu structure and actions, and glyph sizes; it is not in CI, which runs on Windows only.
+**Preview and tests.** `--bridge-port <port> --data-dir <folder>` runs a bridge of its own beside an installed copy, which is how `macos/test-packaged-app.sh` tests the built app. `--url <bridge>` reads another bridge (the preview server) and never starts one; such a run keeps preferences and the alert record in memory and delivers no notifications, because a synthetic limit once left alert keys in the real defaults domain. `--render <dir> [--snapshot file]…` writes PNGs of the status item states and the water in both styles, the island refill and the menu rows without touching the screen, which is how `docs/images/menubar.png` is made. `swift test --package-path macos` covers the engine, alert queue, Node search, menu structure and actions, and glyph sizes; it is not in CI, which runs on Windows only.
 
 ## Security boundary
 
 - The bridge binds its HTTP server to `127.0.0.1`; it rejects non-loopback bind addresses, validates the loopback Host header, and accepts only the same origin or the legacy `nexus-app://y70` origin.
-- `/monitor*` serves a fixed static asset allowlist and the bundled font; no general filesystem route is exposed. Public snapshot errors are fixed status codes; upstream filesystem, account, and app-server error text is never served.
+- `/monitor*` serves a fixed static asset allowlist and the font, compiled into the bridge; there is no route to the filesystem. Public snapshot errors are fixed status codes; upstream filesystem, account, and app-server error text is never served.
 - The pages run under a strict Content Security Policy: no inline script or style attributes (CSSOM is allowed). The WebView2 host blocks external navigation, network origins, downloads, new windows, permissions, host objects, and developer tools.
 - Claude OAuth credentials are read only by the background bridge from the normal Claude Code credential location, or from `CLAUDE_CREDENTIALS_PATH` when explicitly configured. On macOS, where Claude Code keeps them in the Keychain, the bridge reads the `Claude Code-credentials` item through `/usr/bin/security` when no credentials file exists; a failure there reports neither the command line nor any part of the secret. The macOS app itself never reads credentials.
 - Codex usage is read through `codex app-server --stdio` using the existing Codex CLI login.
@@ -150,17 +152,21 @@ Background research: `docs/research/nexus-3-integration.md` (why a standalone wi
 
 | File | Purpose |
 |------|---------|
-| `codex-usage-bridge.js` | Fetches Claude, Codex, Kimi, and Antigravity usage, writes the sanitized snapshot, and serves it and the monitor assets on loopback |
+| `bridge/src` | The bridge: fetches Claude, Codex, Kimi, and Antigravity usage, writes the private snapshot, and serves its sanitized form and the monitor assets on loopback |
+| `bridge/examples`, `bridge/parity` | Stand-ins and drivers for the tests; never installed |
+| `codex-usage-bridge.js` | The Node.js bridge that came before: reference for the comparison tests, page preview, rollback |
 | `monitor/model.js` | Shared usage logic for the Y70 card, tray icon, and usage panel |
 | `monitor/tray.html`, `tray.css`, `tray.js` | Usage panel opened from the tray icon; runs hidden and drives the tray icon and alerts |
 | `monitor/index.html`, `monitor.css`, `monitor.js` | The optional Y70 card |
 | `desktop/Program.cs` | Host window, tray icon, notifications, placement, diagnostics |
 | `desktop/TrayFlyout.cs`, `IconArt.cs`, `TopmostGuard.cs`, `GlassBackdrop.cs`, `Placement.cs` | Tray panel window, icon drawing, z-order guard, glass, display placement |
 | `install-monitor.ps1`, `restore-monitor.ps1` | Install with rollback backups; restore the previous configuration |
-| `scripts/build-monitor.ps1` | Publishes the self-contained host and runs the placement tests |
-| `macos/menubar.js`, `exit-with-parent.js` | Menu bar view of the usage model; preload that stops the bridge with its parent |
-| `macos/Sources/ModelMonitorCore` | Usage engine (JavaScriptCore), alert queue, Node.js search |
+| `scripts/build-monitor.ps1`, `build-bridge.ps1` | Build the bridge, publish the self-contained host and run the placement tests |
+| `scripts/windows-bridge.ps1` | Recognizes and stops the bridge of an installation, for the install and restore scripts |
+| `macos/menubar.js` | Menu bar view of the usage model (`exit-with-parent.js` belongs to the Node.js bridge) |
+| `macos/Sources/ModelMonitorCore` | Usage engine (JavaScriptCore), alert queue, search path for the codex CLI |
 | `macos/Sources/ModelMonitor` | Status item and the water in its pinned limits, menu, Dynamic Island refill, bridge supervisor, notifications, icon and preview rendering |
+| `scripts/cargo.sh`, `cargo.ps1` | Run cargo for the bridge; with `RUST_BOOTSTRAP=1` they fetch a hash-verified Rust into `.tools/` |
 | `macos/build.sh` | Builds `Model Monitor.app`; `--install` copies it to `/Applications` and starts it |
 | `scripts/preview-monitor.js` | Serves the pages against the live snapshot or a synthetic one |
 | `scripts/check-public-safety.js` | Fails on personal paths, credential literals, and device serials |
@@ -168,10 +174,11 @@ Background research: `docs/research/nexus-3-integration.md` (why a standalone wi
 
 ## Checks
 
-- `npm run verify`: syntax checks, PowerShell parse check, `node --test`, and the public-safety scan. CI runs it on `windows-latest`.
+- `npm run verify`: syntax checks, PowerShell parse check, `npm run bridge:check` (rustfmt, Clippy, `cargo test`), the tests in `test/`, and the public-safety scan. CI runs it on Windows and macOS.
 - `npm run monitor:build`: host build plus placement tests.
 - `npm run monitor:preview [-- weekly|busy|calm|stale|credits|waiting]`: card at `http://127.0.0.1:17778/monitor`, panel at `/monitor/tray`.
-- `npm run mac:test`, `npm run mac:build`, `npm run mac:install`: Swift tests, the app bundle in `macos/build`, and an install into `/Applications` (macOS only, not in CI).
+- `npm run mac:test`, `npm run mac:build`, `npm run mac:install`: Swift tests, the app bundle in `macos/build`, and an install into `/Applications` (macOS only, not in CI). `npm run mac:test-app` runs the built app without Node.js, network or Keychain beside an installed one.
+- `npm run bridge:check-windows`: the bridge under a scheduled task of its own, on a real Windows. `npm run bridge:benchmark`: Node.js against Rust on a Mac.
 
 ## Caveats
 
