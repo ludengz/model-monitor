@@ -52,6 +52,10 @@ function environment(folder, extra = {}) {
   };
 }
 
+// For the tests in which a provider does not answer. Anywhere else a slow machine has
+// time: the first request of Node.js alone took more than a second on one.
+const SHORT_TIMEOUT = ["--request-timeout-ms", "3000"];
+
 // One bridge, advanced a refresh at a time.
 class Driver {
   static async start(kind, { args = [], env = {} } = {}) {
@@ -63,7 +67,7 @@ class Driver {
     const [command, leading] = kind === "node" ? [process.execPath, [path.join(__dirname, "node-driver.js")]] : [PROGRAMS.driver, []];
     driver.child = spawn(
       command,
-      [...leading, "--output", driver.files.output, "--log", driver.files.log, "--request-timeout-ms", "1000", ...args],
+      [...leading, "--output", driver.files.output, "--log", driver.files.log, "--request-timeout-ms", "20000", ...args],
       { env: environment(driver.folder, { PARITY_BASE: driver.providers.base, ...env }), stdio: ["pipe", "pipe", "inherit"] },
     );
     driver.answers = readline.createInterface({ input: driver.child.stdout })[Symbol.asyncIterator]();
@@ -80,7 +84,7 @@ class Driver {
   // The public snapshot as a client gets it.
   async published() {
     this.port ??= (await this.send("serve")).port;
-    const response = await fetch(`http://127.0.0.1:${this.port}/usage.json`, { signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(`http://127.0.0.1:${this.port}/usage.json`, { signal: AbortSignal.timeout(20_000) });
     return { status: response.status, body: await response.text() };
   }
 
@@ -97,4 +101,4 @@ class Driver {
   }
 }
 
-module.exports = { Driver, MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder };
+module.exports = { Driver, SHORT_TIMEOUT, MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder };
