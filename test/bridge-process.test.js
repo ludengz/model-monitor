@@ -11,7 +11,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder } = require("../bridge/parity/driver");
+const { MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder, removeFolder } = require("../bridge/parity/driver");
 
 if (!fs.existsSync(PROGRAMS.bridge)) {
   test("the Rust bridge runs as a program", () => {
@@ -128,10 +128,8 @@ class Run {
   async close() {
     for (const child of this.children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await Promise.all(this.children.map((child) => child.ended));
-    // The app-servers notice a moment later, and write one more line on the way out.
-    for (let tries = 0; tries < 200 && this.pids().some(isAlive); tries++) await sleep(25);
     await this.providers?.stop();
-    fs.rmSync(this.folder.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await removeFolder(this.folder.directory);
   }
 }
 // Each test has a run of its own, so they can go side by side.

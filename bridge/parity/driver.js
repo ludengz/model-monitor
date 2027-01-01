@@ -36,6 +36,20 @@ function makeFolder() {
   return { directory, files };
 }
 
+// Removes a test's folder. A program that was started just before the end may still write
+// a file there, and Windows keeps a deleted file for as long as a scanner has it open.
+async function removeFolder(directory) {
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.rmSync(directory, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (tries === 100) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+
 // What a bridge under test inherits. HOME is the test's own folder, so that a default
 // path can never reach a real login.
 function environment(folder, extra = {}) {
@@ -97,8 +111,8 @@ class Driver {
     this.child.stdin.end();
     if (this.child.exitCode === null) await new Promise((resolve) => this.child.once("exit", resolve));
     await this.providers.stop();
-    fs.rmSync(this.folder.directory, { recursive: true, force: true });
+    await removeFolder(this.folder.directory);
   }
 }
 
-module.exports = { Driver, SHORT_TIMEOUT, MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder };
+module.exports = { Driver, SHORT_TIMEOUT, MockProviders, makeCertificates, PROGRAMS, ROOT, SECRET, environment, makeFolder, removeFolder };
